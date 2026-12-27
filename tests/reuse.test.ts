@@ -348,6 +348,18 @@ test("a run that proves too little is not reused", (t) => {
       /the folder lib was written during the run/,
     ],
     [
+      "the same where only the folder of an output lies, which was there before",
+      {
+        ".gitignore": "build",
+        "build/reports/old.txt": "",
+        "b.test.mjs": `${suite["pass.test.mjs"]} import { rmSync, writeFileSync } from "node:fs";
+          writeFileSync("local.js", ""); rmSync("local.js");`,
+      },
+      [],
+      /the folder \. was written during the run/,
+      { outputs: ["build/reports/junit", "build/reports/old.txt"] },
+    ],
+    [
       "a large place that is not there",
       {},
       [],

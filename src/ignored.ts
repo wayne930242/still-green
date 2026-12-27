@@ -106,9 +106,13 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
     const made = (config?.outputs ?? []).map((entry) => {
       const literal = entry.replace(/[^/]*[*?[{(!].*$/s, "");
       const place = resolve(root, literal);
-      // With the output, the folders on the way to it may be made too.
+      // With the output, the folders on the way to it may be made too. The last one that was there before is written
+      // then; when none was made, it has no such reason.
       let folder = literal === entry ? dirname(place) : place;
-      while (!folders.has(folder) && folder !== dirname(folder)) folder = dirname(folder);
+      let step = "";
+      while (!folders.has(folder) && folder !== dirname(folder)) [step, folder] = [folder, dirname(folder)];
+      const born = step === "" ? undefined : lstatSync(step, { throwIfNoEntry: false })?.birthtimeMs;
+      if (born !== undefined && born < since) folder = step;
       return (path: string) => path === folder || (literal !== entry && within(place, path));
     });
     const changed = [...folders].find((path) => {
