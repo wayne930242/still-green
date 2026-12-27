@@ -66,6 +66,8 @@ const more =
 
 function wordFaults({ cwd, env }: Command, plan: Plan, inputs: Inputs): string[] {
   const faults: string[] = [];
+  // Node splits these words otherwise than at each space.
+  if (/["']/.test(env.NODE_OPTIONS ?? "")) faults.push("NODE_OPTIONS holds a quote");
   const inherited = (env.NODE_OPTIONS ?? "").split(/\s+/).filter(Boolean);
   for (const word of [...plan.args.map(({ raw }) => raw), ...inherited]) {
     const at = word.startsWith("-") ? word.indexOf("=") : -1;

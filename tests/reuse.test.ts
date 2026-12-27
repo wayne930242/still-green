@@ -335,6 +335,15 @@ test("a run that proves too little is not reused", (t) => {
   }
 });
 
+test("a path in quotes in NODE_OPTIONS is not followed, so nothing is reused", (t) => {
+  const w = repo(t, files);
+  mkdirSync(join(w.temp, "out side"));
+  writeFileSync(join(w.temp, "out side", "setup.cjs"), "");
+  const env = { NODE_OPTIONS: `--require "${w.temp.replaceAll("\\", "/")}/out side/setup.cjs"` };
+  for (const _ of [1, 2]) assert.deepEqual([go(w, command, { env }).ran, last(w).reusable], [1, false]);
+  assert.match(last(w).why ?? "", /NODE_OPTIONS holds a quote/);
+});
+
 test("a test that reads the history is not reused on another history", (t) => {
   const w = repo(t, files, { config: { noReuse: ["a.test.mjs"] } });
   passes(w);
