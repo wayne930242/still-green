@@ -115,8 +115,13 @@ test("shards split the tier's files, each once", (t) => {
 });
 
 test("an empty tier that was asked for ends 126 and runs nothing", (t) => {
-  const w = world(t, { ...config, "a.test.mjs": `throw new Error("ran");` });
-  const command = [node, "--test", "a.test.mjs"];
+  // Node never takes a file under node_modules for a test.
+  const w = world(t, {
+    ...config,
+    "a.test.mjs": `throw new Error("ran");`,
+    ...files("node_modules/x/y.large.test.mjs"),
+  });
+  const command = [node, "--test", "**/*.test.mjs"];
   const run = ran(w, ["--tier", "large", ...command]);
   assert.deepEqual([run.code, run.record], [126, undefined]);
   assert.match(run.err, /no file .*tier large/);

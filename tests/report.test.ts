@@ -177,6 +177,8 @@ test("a run says which of its small files are over the limit, and stays green", 
   });
   const before = () => put(w.store, { files: [["slow.test.mjs", 2000]], minutesAgo: 1 });
   for (let i = 0; i < 3; i++) before();
+  // Slow runs under load say nothing, however many.
+  for (let i = 0; i < 5; i++) put(w.store, { files: [["slow.test.mjs", 9000]], load: [2, 2], minutesAgo: 1 });
   const early = w.wrapped([node, "--test"]);
   assert.deepEqual([early.code, early.err], [0, ""]);
   before();
@@ -184,6 +186,15 @@ test("a run says which of its small files are over the limit, and stays green", 
   const run = w.wrapped([node, "--test"]);
   assert.equal(run.code, 0);
   assert.match(run.err, /^still-green: over 1\.0s .*slow\.test\.mjs 2\.0s\n$/);
+});
+
+test("folders given are read whole unless a time is asked", (t) => {
+  const w = world(t, config());
+  const folder = join(w.temp, "artifact");
+  put(folder, { files: [["a.test.mjs", 100]], minutesAgo: 30 * 24 * 60 });
+  put(folder, { files: [["b.test.mjs", 100]] });
+  assert.equal(report(w, folder).runs, 2);
+  assert.equal(report(w, "--since", "7d", folder).runs, 1);
 });
 
 test("report says when there is nothing, and ends 1 or 2 only when it cannot read or was asked wrongly", (t) => {

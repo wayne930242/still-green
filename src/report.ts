@@ -121,8 +121,7 @@ const within = (age: number) => (record: RunRecord) => Date.now() - Date.parse(r
 function fromStore(project: Project, age: number): RunRecord[] {
   return stored(projectFolder(process.env, project.name), age)
     .map(({ file }) => valid(file))
-    .filter((record) => record !== null)
-    .filter(within(age));
+    .filter((record) => record !== null);
 }
 
 /** A record and the folder it came from. */
