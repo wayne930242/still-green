@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { arch, platform, release } from "node:os";
 import { basename, relative, sep } from "node:path";
 import type { Command } from "./child.ts";
@@ -101,7 +101,8 @@ export function inputsOf(command: Command, project: Project): Inputs {
     ...(command.env.NODE_PATH ? ["NODE_PATH leads to modules still-green does not know"] : []),
   ];
   // A disk that takes any letter case finds an entry that the names of the files would not match.
-  const noReuse = listed.flatMap(({ paths }) => paths.flatMap((path) => [path, realpathSync.native(path)]));
+  const real = (path: string) => (existsSync(path) ? realpathSync.native(path) : path);
+  const noReuse = listed.flatMap(({ paths }) => paths.flatMap((path) => [path, real(path)]));
   const { has, touched } = ignored;
   return { root: checkout.root, hash, parts, faults, has, touched, noReuse };
 }

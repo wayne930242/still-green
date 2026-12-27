@@ -46,12 +46,6 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
   const places = [...(config?.inputs ?? []), ...(config?.outputs ?? [])].map((entry) =>
     resolve(root, entry.replace(/[^/]*[*?[{(!].*$/s, "")),
   );
-  /** The folders in which an output is made or removed. */
-  const made = (config?.outputs ?? []).map((entry) => {
-    const literal = entry.replace(/[^/]*[*?[{(!].*$/s, "");
-    const place = resolve(root, literal);
-    return (path: string) => (literal === entry ? path === dirname(place) : within(place, path));
-  });
   const covers = (list: string[], path: string) => list.some((entry) => within(entry, path));
 
   const read: string[] = [];
@@ -101,7 +95,22 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
     });
     if (late !== undefined) return show(late);
     // A file that came and went leaves its mark on the folder. Where outputs come and go, that says nothing.
-    const folders = new Set([root, ...[...known, ...read].map((path) => dirname(path))]);
+    const folders = new Set<string>();
+    const climb = (folder: string): void => {
+      if (folders.has(folder)) return;
+      folders.add(folder);
+      // An input may lie outside the checkout.
+      if (folder !== checkout.root && within(checkout.root, folder)) climb(dirname(folder));
+    };
+    for (const folder of [root, ...[...known, ...read].map((path) => dirname(path))]) climb(folder);
+    const made = (config?.outputs ?? []).map((entry) => {
+      const literal = entry.replace(/[^/]*[*?[{(!].*$/s, "");
+      const place = resolve(root, literal);
+      // With the output, the folders on the way to it may be made too.
+      let folder = literal === entry ? dirname(place) : place;
+      while (!folders.has(folder) && folder !== dirname(folder)) folder = dirname(folder);
+      return (path: string) => path === folder || (literal !== entry && within(place, path));
+    });
     const changed = [...folders].find((path) => {
       const stat = lstatSync(path, { throwIfNoEntry: false });
       return stat && stat.ctimeMs >= since && !covers(outputs, path) && !made.some((output) => output(path));

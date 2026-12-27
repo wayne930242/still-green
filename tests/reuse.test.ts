@@ -300,6 +300,8 @@ test("a run that proves too little is not reused", (t) => {
     ["a report for a machine", {}, ["--test-reporter=junit"], /--test-reporter/],
     ["coverage", {}, ["--experimental-test-coverage"], /--experimental-test-coverage/],
     ["one process for all files", {}, ["--experimental-test-isolation=none"], /isolation/],
+    ["coverage, spelt as Node also takes it", {}, ["--experimental_test_coverage"], /--experimental-test-coverage/],
+    ["one process, spelt as Node also takes it", {}, ["--experimental_test_isolation=none"], /isolation/],
     [
       "files that change",
       {
@@ -334,6 +336,16 @@ test("a run that proves too little is not reused", (t) => {
       },
       [],
       /the folder \. was written during the run/,
+    ],
+    [
+      "the same in a folder that holds only folders",
+      {
+        "lib/deep/v.txt": "",
+        "b.test.mjs": `${suite["pass.test.mjs"]} import { rmSync, writeFileSync } from "node:fs";
+          writeFileSync("lib/local.js", ""); rmSync("lib/local.js");`,
+      },
+      [],
+      /the folder lib was written during the run/,
     ],
     [
       "a large place that is not there",

@@ -78,7 +78,9 @@ function wordFaults({ cwd, env }: Command, plan: Plan, inputs: Inputs): string[]
   const inherited = [...options.map(({ word }) => word), ...rest];
   for (const word of [...plan.args.map(({ raw }) => raw), ...inherited]) {
     const at = word.startsWith("-") ? word.indexOf("=") : -1;
-    const [name, value] = at < 0 ? [word, word] : [word.slice(0, at), word.slice(at + 1)];
+    const [typed, value] = at < 0 ? [word, word] : [word.slice(0, at), word.slice(at + 1)];
+    // Node takes `_` for `-` in the name of an option, as `split` does.
+    const name = word.startsWith("-") ? typed.replaceAll("_", "-") : typed;
     if (more.test(name)) faults.push(`${name} asks for a run`);
     // The tests then read our stdin and see our terminal.
     if (/-test-isolation$/.test(name) && value === "none") faults.push("without isolation a test sees more than files");

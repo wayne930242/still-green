@@ -457,6 +457,32 @@ test("a file written since the run began is named, unless nobody reads it", asyn
   }
 });
 
+test("a folder counts as written up to the checkout, except the one in which a nested output is made", async (t) => {
+  const config = { outputs: ["lib/made/deep/out", "lib/tmp/of-*"] };
+  const w = repo(t, { "lib/in/a.js": "", "top/app/a.js": "" }, { config });
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 50));
+  const after = async (name: string) => {
+    await wait();
+    const began = Date.now();
+    await wait();
+    w.write(name, "1");
+    rmSync(join(w.cwd, name));
+    return clean(w).touched(began);
+  };
+  assert.equal(await after("top/gone.js"), "the folder top");
+  assert.equal(await after("gone.js"), "the folder .");
+  assert.equal(await after("lib/in/gone.js"), "the folder lib/in");
+  // `lib` holds no file of its own, and it is where both outputs begin.
+  assert.equal(await after("lib/made/deep/out"), null);
+  assert.equal(await after("lib/tmp/of-1"), null);
+});
+
+test("a name in noReuse that is a link to nothing still leaves the other inputs known", (t) => {
+  const w = repo(t, {}, { config: { noReuse: ["gone"] } });
+  symlinkSync("nowhere", join(w.cwd, "gone"));
+  assert.deepEqual(clean(w).noReuse, [join(w.cwd, "gone"), join(w.cwd, "gone")]);
+});
+
 test("a changed file whose name is not UTF-8 is a fault", { skip: process.platform !== "linux" }, (t) => {
   const w = repo(t);
   const name = Buffer.concat([Buffer.from(join(w.cwd, "odd-")), Buffer.from([0xff])]);
