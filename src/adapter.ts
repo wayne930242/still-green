@@ -15,7 +15,7 @@ export interface Plan {
   reports: boolean;
   /** Runs until somebody stops it, so it leaves no record. */
   watch: boolean;
-  /** The options that decide what is tested and how, in order. Worker counts and human reporters are left out. */
+  /** The options that decide what is tested and how, in order. Reporters for people are left out. */
   args: Word[];
   /** The test files or patterns the caller typed. */
   select: Word[];

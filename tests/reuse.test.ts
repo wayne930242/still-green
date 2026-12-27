@@ -53,8 +53,10 @@ test("what passed on the same inputs is not run again, and says so", (t) => {
     /^still-green: not run: passed \d+ s ago on the same inputs \(run [0-9a-f]{8}, 1 file, 1 test, .*s\)\. Again: --fresh "<why>"\n$/,
   );
   assert.equal(out, "");
-  reused(w, [node, "--test", "--test-concurrency=1", "--test-reporter=dot", "a.test.mjs"]);
+  reused(w, [node, "--test", "--test-reporter=dot", "a.test.mjs"]);
   assert.equal(w.records().length, 1);
+  // Files that pass one after another may fail side by side.
+  runs(w, /no run of this command/, [node, "--test", "--test-concurrency=1", "a.test.mjs"]);
 });
 
 for (const git of ["tree", "commit"]) {

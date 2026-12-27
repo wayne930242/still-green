@@ -150,7 +150,7 @@ test("a watching runner leaves no record", { skip: !posix }, async (t) => {
   assert.equal(w.records().length, 0);
 });
 
-test("a command is the same whatever the order of its files, its workers and its reporter", (t) => {
+test("a command is the same whatever the order of its files and its reporter", (t) => {
   const w = world(t, suite);
   const hash = (...args: string[]) => {
     w.wrapped([node, "--test", ...args]);
@@ -161,15 +161,16 @@ test("a command is the same whatever the order of its files, its workers and its
   let seen = new Set<string>();
   const first = hash("pass.test.mjs", "plain.test.mjs");
   assert.equal(first?.select, "pass.test.mjs plain.test.mjs");
-  const again = hash("--test-concurrency=1", "--test-reporter=dot", "plain.test.mjs", "pass.test.mjs");
+  const again = hash("--test-reporter=dot", "plain.test.mjs", "pass.test.mjs");
   assert.equal(again?.hash, first?.hash);
   const different = [
     hash("pass.test.mjs"),
     hash("--test-name-pattern=one", "pass.test.mjs", "plain.test.mjs"),
     hash("--test-shard=1/2", "pass.test.mjs", "plain.test.mjs"),
     hash("--test-reporter=junit", "pass.test.mjs", "plain.test.mjs"),
+    hash("--test-concurrency=1", "pass.test.mjs", "plain.test.mjs"),
   ];
-  assert.equal(new Set([first, ...different].map((what) => what?.hash)).size, 5);
+  assert.equal(new Set([first, ...different].map((what) => what?.hash)).size, 6);
   assert.deepEqual([different[1]?.args, different[2]?.shard], [["--test-name-pattern=one"], "1/2"]);
 });
 

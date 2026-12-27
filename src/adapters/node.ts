@@ -163,7 +163,7 @@ function versionOf(program: string, command: Command): number | null {
 }
 
 function recorded(options: Option[]): Word[] {
-  const skip = new Set(["--test", "--test-concurrency", "--test-shard"]);
+  const skip = new Set(["--test", "--test-shard"]);
   const destinations = options.filter((option) => option.name === "--test-reporter-destination");
   if (destinations.every((option) => option.value === "stdout" || option.value === "stderr")) {
     skip.add("--test-reporter-destination");
