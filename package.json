@@ -1,0 +1,14 @@
+{
+  "name": "still-green",
+  "version": "0.0.1",
+  "description": "One command in front of every test run: keeps a record, knows large tests from small ones, and does not run again what already passed on the same inputs.",
+  "license": "MIT",
+  "author": "wayne930242",
+  "repository": { "type": "git", "url": "git+https://github.com/wayne930242/still-green.git" },
+  "homepage": "https://github.com/wayne930242/still-green#readme",
+  "bugs": "https://github.com/wayne930242/still-green/issues",
+  "keywords": ["test", "testing", "test-runner", "ci", "vitest", "pytest", "node-test"],
+  "type": "module",
+  "engines": { "node": ">=22.19" },
+  "files": ["README.md", "LICENSE"]
+}
