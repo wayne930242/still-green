@@ -555,6 +555,41 @@ test("--reuse-only answers 0 or 75, runs nothing and writes nothing", (t) => {
   assert.equal(bare.wrapped(only).code, 75);
 });
 
+test("STILL_GREEN=reuse-only asks like --reuse-only where the words are out of reach, and is no input itself", (t) => {
+  const w = repo(t, files);
+  const ask = (words: string[], env: NodeJS.ProcessEnv = {}) => {
+    const before = JSON.stringify(w.bytes(w.store));
+    const { code, ran, err } = go(w, words, { env: { STILL_GREEN: "reuse-only", ...env } });
+    assert.deepEqual([ran, JSON.stringify(w.bytes(w.store)) === before], [0, true], words.join(" "));
+    return { code, err };
+  };
+  assert.equal(ask(command).code, 75);
+  assert.equal(existsSync(w.store), false);
+  passes(w);
+  const { code, err } = ask(command);
+  assert.equal(code, 0);
+  assert.match(err, /^still-green: not run: passed .*\n$/);
+  assert.equal(ask(["--reuse-only", ...command]).code, 0);
+  for (const words of [
+    ["--fresh", "why", ...command],
+    ["--tier", "large", ...command],
+    ["--bogus", ...command],
+    // They end 0 without a pass, and here 0 says that one holds.
+    ["why", ...command],
+    ["report"],
+    ["--help"],
+    ["--version"],
+    [],
+    [node, "a.test.mjs"],
+  ])
+    assert.equal(ask(words).code, 75, words.join(" "));
+  assert.equal(ask(command, { STILL_GREEN_RUN: "outer" }).code, 75);
+  reused(w);
+  red(w, true);
+  w.write("b.txt", "");
+  assert.equal(ask(command).code, 75);
+});
+
 test("why says what would happen, runs nothing and changes nothing", (t) => {
   const w = repo(t, { ...files, ".gitignore": "dist/\n" }, { config: { outputs: ["dist/a"] } });
   const why = (says: RegExp, words = command) => {

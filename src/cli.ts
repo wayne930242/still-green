@@ -24,6 +24,7 @@ report reads the records: slowest files, time per tier and the budget.
   --help, --version
 
 STILL_GREEN=off       run the command and nothing else
+STILL_GREEN=reuse-only  as --reuse-only, whatever the words are
 STILL_GREEN_DIR=dir   keep the records there
 `;
 
@@ -91,12 +92,16 @@ function read(words: string[]) {
 }
 
 async function main(words: string[]): Promise<void> {
-  const own = Object.hasOwn(commands, words[0] ?? "") ? commands[words[0] ?? ""] : undefined;
+  const asked = process.env.STILL_GREEN === "reuse-only";
+  // The run this asks about has no such variable, and every variable counts.
+  if (asked) delete process.env.STILL_GREEN;
+  const own = !asked && Object.hasOwn(commands, words[0] ?? "") ? commands[words[0] ?? ""] : undefined;
   if (own) {
     process.exitCode = await own(words.slice(1));
     return;
   }
-  const { options, tier, reuseOnly, argv, wrong } = read(words);
+  const { options, tier, argv, wrong, ...given } = read(words);
+  const reuseOnly = asked || given.reuseOnly;
   const off = process.env.STILL_GREEN === "off";
   const plain = off || process.env[runVariable];
   // Before everything else: whoever asks this must never get a run, nor any code but these two.

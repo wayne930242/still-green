@@ -49,6 +49,7 @@ A command that is not found ends 127.
 | Variable | Effect |
 |---|---|
 | `STILL_GREEN=off` | Runs the command and nothing else. |
+| `STILL_GREEN=reuse-only` | The same as `--reuse-only`, for a caller that cannot reach the words, as before `npm test`. Since 0.2.0; an older still-green runs the command. |
 | `STILL_GREEN_DIR` | Keeps the records in this folder. |
 
 still-green sets `STILL_GREEN_RUN` for the command.
@@ -69,7 +70,7 @@ Another worktree on the same machine has the same inputs when all of these are e
 |---|---|
 | `still-green why <test command>` | Says whether the command would run, and every reason. It starts no test and writes nothing. |
 | `--fresh "<why>"` | Runs although a pass holds, and records the reason. |
-| `--reuse-only` | Ends 0 when a pass holds, else 75. It never starts a test. |
+| `--reuse-only` | Ends 0 when a pass holds, else 75. It never starts a test. Ask with the output going where the run's will go: a pass seen on a terminal does not answer through a pipe. |
 
 In doubt the command runs. That is so when
 
@@ -178,6 +179,8 @@ The nearest one from the working folder up to the git root counts, and paths in 
 | `tiers.large.files` | The large test files, or folders of them. |
 | `small.file`, `budget` | How long a small file and the whole may take. |
 | `small.reuse` | How long a pass holds: `"24h"` unless you say otherwise. `false` turns reuse off. |
+
+Tests that make folders in the checkout, such as `tests/tmp-1`, need `"outputs": ["tests/tmp-*"]`, or their passes are not reused. Folders that stay after the run need a line in `.gitignore` too.
 
 Paths and globs are relative to the file's folder.
 [`src/config.ts`](src/config.ts) lists every key the file may have.
