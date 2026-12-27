@@ -7,7 +7,7 @@ import { projectFolder, readRecord } from "./store.ts";
 const usage = "still-green report [--json] [--since 7d] [DIR…]";
 /** A file is over `small.file` when the median of this many quiet runs is. */
 const quietRuns = 5;
-/** Load per core at both ends of a run, under which its times say something. */
+/** Load per core as a run begins, under which its times say something. What the run adds itself is no noise. */
 const quietLoad = 0.8;
 const week = 7 * 24 * 60 * 60 * 1000;
 
@@ -217,7 +217,8 @@ function gateRun(records: RunRecord[]): RunRecord[] {
 
 /** Windows knows no load, so no run of it counts as quiet. */
 function quiet({ machine: { load, cores } }: RunRecord): boolean {
-  return load?.every((one) => one / cores < quietLoad) ?? false;
+  const before = load?.[0];
+  return before !== undefined && before / cores < quietLoad;
 }
 
 function median(values: number[]): number {

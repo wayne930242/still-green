@@ -151,11 +151,12 @@ test("shards of two jobs, a folder each, are not added up", (t) => {
 test("one slow run under load crosses nothing, five quiet ones do", (t) => {
   const w = world(t, config());
   const slow = (more: Partial<Made>) => put(w.store, { files: [["a.test.mjs", 4000]], ...more });
+  // Quiet as it began: a whole suite loads the machine by itself.
   slow({ load: [0.1, 0.9] });
   assert.deepEqual(report(w).over, []);
   slow({ load: [0.9, 0.1] });
   slow({ load: null });
-  for (let i = 0; i < 4; i++) slow({ minutesAgo: 5 });
+  for (let i = 0; i < 3; i++) slow({ minutesAgo: 5 });
   assert.deepEqual(report(w).over, []);
   slow({ minutesAgo: 1 });
   assert.deepEqual(report(w).over, [{ path: "a.test.mjs", ms: 4000 }]);
