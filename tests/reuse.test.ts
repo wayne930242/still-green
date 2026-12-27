@@ -325,7 +325,8 @@ test("a test that reaches another machine is named and not reused", (t) => {
     [reach(`{ path: "/no/such/socket" }`), false],
   ] as const) {
     const w = repo(t, { "a.test.mjs": text });
-    const { code, err } = w.wrapped(command);
+    // fetch keeps trying for ten seconds after it was called off.
+    const { code, err } = w.wrapped([node, "--test", "--test-force-exit", "a.test.mjs"]);
     assert.equal(code, 0, err);
     assert.equal(w.record().reusable, !far, text);
     if (far) {
