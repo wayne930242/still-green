@@ -5,6 +5,7 @@ import type { Plan, Word } from "./adapter.ts";
 import type { Ended } from "./child.ts";
 import type { Project } from "./config.ts";
 import type { Report } from "./events.ts";
+import { tierOf } from "./tiers.ts";
 
 /**
  * - `green`: ended 0, reported to the end, and a test ran.
@@ -53,6 +54,8 @@ export interface RunRecord {
   /** null when only the exit code is known. `failed` counts tests, and files that failed by themselves. */
   counts: { files: number; tests: number; failed: number; skipped: number } | null;
   files: FileRow[];
+  /** Those of `files` that are in the large tier. */
+  large?: string[];
   /** File and test name, at most 50. An empty name means the file itself. */
   failed: [path: string, name: string][];
 }
@@ -64,6 +67,8 @@ export interface Run {
   project: Project;
   cwd: string;
   plan: Plan;
+  /** What `--tier` narrowed the run to. */
+  tier: string | null;
   at: Date;
   ms: number;
   load: [number, number];
@@ -84,7 +89,7 @@ export function verdictOf({ code, stopped }: Ended, report: Report | null): Verd
 export function buildRecord(run: Run): RunRecord {
   const { project, plan, report } = run;
   const path = (file: string) => relative(project.root, file).split(sep).join("/") || ".";
-  const what = { runner: plan.runner, cwd: path(run.cwd), shard: plan.shard, tier: null };
+  const what = { runner: plan.runner, cwd: path(run.cwd), shard: plan.shard, tier: run.tier };
   const files = (report?.files ?? [])
     .map(({ file, ok, ms, tests, skipped }): FileRow => [path(file), ok ? "pass" : "fail", ms, tests, skipped])
     .sort(([a], [b]) => (a < b ? -1 : 1));
@@ -117,6 +122,7 @@ export function buildRecord(run: Run): RunRecord {
     },
     counts: report && { files: files.length, tests: sum(3), failed: report.failed.length, skipped: sum(4) },
     files,
+    large: files.map(([file]) => file).filter((file) => tierOf(file, project.config) === "large"),
     failed: (report?.failed ?? []).slice(0, 50).map(({ file, name }) => [path(file), name]),
   };
 }

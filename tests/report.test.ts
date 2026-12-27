@@ -24,12 +24,19 @@ interface Made {
   minutesAgo?: number;
   shard?: string;
   large?: string[];
+  /** What the command chose, as the record shows it. */
+  select?: string;
+  /** Tests in each file. */
+  tests?: number;
 }
 
 /** A record as a run would have written it, into the store `store`. */
-function put(store: string, { files, ms, load = [0.1, 0.1], minutesAgo = 0, shard, large = [] }: Made): void {
+function put(
+  store: string,
+  { files, ms, load = [0.1, 0.1], minutesAgo = 0, shard, large = [], select = "", tests = 1 }: Made,
+): void {
   const at = new Date(Date.now() - minutesAgo * 60_000);
-  const rows = files.map(([path, ms]): FileRow => [path, "pass", ms, 1, 0]);
+  const rows = files.map(([path, ms]): FileRow => [path, "pass", ms, tests, 0]);
   const record: RunRecord = {
     v: 1,
     id: newRunId(at),
@@ -40,7 +47,15 @@ function put(store: string, { files, ms, load = [0.1, 0.1], minutesAgo = 0, shar
     verdict: "green",
     exit: 0,
     signal: null,
-    what: { hash: "a".repeat(64), runner: "node-test", cwd: ".", args: [], select: "", shard: shard ?? null, tier: null },
+    what: {
+      hash: "a".repeat(64),
+      runner: "node-test",
+      cwd: ".",
+      args: [],
+      select,
+      shard: shard ?? null,
+      tier: null,
+    },
     key: null,
     reusable: false,
     why: null,
@@ -92,7 +107,7 @@ test("shards side by side take as long as the slowest, and cost their sum", (t) 
   put(one, { files: [["a.test.mjs", 40_000]], ms: 45_000, shard: "1/2" });
   put(two, { files: [["b.test.mjs", 70_000]], ms: 80_000, shard: "2/2" });
   const { gate } = report(w, one, two);
-  assert.deepEqual(gate, { ms: 80_000, totalMs: 125_000, budgetMs: 60_000, over: true });
+  assert.deepEqual(gate, { ms: 80_000, totalMs: 125_000, runs: 2, budgetMs: 60_000, over: true });
   // The same, when the folders were unpacked into one.
   assert.deepEqual(report(w, w.temp).gate, gate);
   const text = w.wrapped(["report", one, two]);
@@ -110,12 +125,27 @@ test("the gate of the store is its latest run of the most files", (t) => {
   ];
   put(w.store, { files: both, ms: 9000, minutesAgo: 30 });
   put(w.store, { files: both, ms: 5000, minutesAgo: 20 });
-  put(w.store, { files: [["a.test.mjs", 100]], ms: 300, minutesAgo: 10 });
+  put(w.store, { files: [["a.test.mjs", 100]], ms: 300, minutesAgo: 10, select: "a.test.mjs" });
   put(w.store, { files: [["gone.test.mjs", 1]], minutesAgo: 8 * 24 * 60 });
   const all = report(w);
   assert.deepEqual([all.runs, all.gate?.ms, all.gate?.over], [3, 5000, false]);
   assert.equal(report(w, "--since", "15m").gate?.ms, 300);
   assert.equal(report(w, "--since=30d").runs, 4);
+});
+
+test("a later run of the same files and fewer tests is not the gate", (t) => {
+  const w = world(t, config());
+  const files: [string, number][] = [["a.test.mjs", 100]];
+  put(w.store, { files, tests: 9, ms: 9000, minutesAgo: 20 });
+  put(w.store, { files, ms: 300, minutesAgo: 10, select: "by name" });
+  assert.equal(report(w).gate?.ms, 9000);
+});
+
+test("shards of two jobs, a folder each, are not added up", (t) => {
+  const w = world(t, config());
+  const folders = ["unit", "e2e"].map((job) => join(w.temp, job));
+  for (const folder of folders) put(folder, { files: [["a.test.mjs", 100]], ms: 30_000, shard: "1/1" });
+  assert.equal(report(w, ...folders).gate?.ms, 30_000);
 });
 
 test("one slow run under load crosses nothing, five quiet ones do", (t) => {

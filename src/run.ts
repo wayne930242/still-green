@@ -7,7 +7,9 @@ import { type Command, type Ended, runChild } from "./child.ts";
 import { findProject, type Project } from "./config.ts";
 import { eventsVariable, type Report, readReport } from "./events.ts";
 import { buildRecord, currentLoad, verdictOf } from "./record.ts";
+import { slowFiles } from "./report.ts";
 import { newRunId, projectFolder, prune, writeRecord } from "./store.ts";
+import type { Choice } from "./tiers.ts";
 
 /** Set for everything a run starts, so that a test run inside a test run just runs. */
 export const runVariable = "STILL_GREEN_RUN";
@@ -15,6 +17,8 @@ export const runVariable = "STILL_GREEN_RUN";
 export interface Options {
   /** Keep the runner's 0 when nothing matched. */
   allowEmpty: boolean;
+  /** What `--tier` chose. */
+  tier?: Choice | null;
 }
 
 /**
@@ -23,15 +27,16 @@ export interface Options {
  * Whatever goes wrong with the bookkeeping is said on stderr and changes nothing else.
  */
 export async function run(command: Command, options: Options, adapters: Adapter[]): Promise<Ended> {
+  const narrow = options.tier?.narrow ?? ((argv: string[]) => argv);
   const job = attempt("this run is not recorded", () => prepare(command, adapters));
-  if (!job) return runChild(command);
+  if (!job) return runChild({ ...command, argv: narrow(command.argv) });
 
   const { id, plan, folder, scratch } = job;
   const events = join(scratch, "events");
   const env = { ...command.env, [runVariable]: id, [eventsVariable]: events };
   const load = currentLoad();
   const began = performance.now();
-  const ended = await runChild({ ...command, argv: plan.argv, env }, () => {
+  const ended = await runChild({ ...command, argv: narrow(plan.argv), env }, () => {
     try {
       prune(folder);
     } catch {
@@ -55,7 +60,11 @@ export async function run(command: Command, options: Options, adapters: Adapter[
 
   attempt("this run is not recorded", () => {
     const seen = { verdict, exit, signal: ended.signal, ms, load: [load, currentLoad()] as [number, number], report };
-    writeRecord(folder, buildRecord({ ...job, tool: `still-green ${version()}`, cwd: command.cwd, ...seen }));
+    const known = { tool: `still-green ${version()}`, cwd: command.cwd, tier: options.tier?.tier ?? null };
+    const record = buildRecord({ ...job, ...known, ...seen });
+    writeRecord(folder, record);
+    const slow = attempt("cannot tell which files are slow", () => slowFiles(folder, record, job.project.config));
+    if (slow) say(slow);
   });
   return { ...ended, code: exit };
 }

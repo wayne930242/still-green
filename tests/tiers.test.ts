@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import test from "node:test";
-import { suite, world } from "./world.ts";
+import { cli, suite, world } from "./world.ts";
 
 const node = process.execPath;
 const config = { "still-green.json": JSON.stringify({ v: 1, tiers: { large: { files: ["**/*.large.test.mjs"] } } }) };
@@ -81,6 +82,19 @@ test("a file given by its whole path is tiered by its place in the project", (t)
   const w = world(t, { ...config, ...files("a.test.mjs", "b.large.test.mjs") });
   const command = [node, "--test", join(w.cwd, "a.test.mjs"), join(w.cwd, "b.large.test.mjs")];
   assert.deepEqual(ran(w, ["--tier", "small", ...command]).paths, ["a.test.mjs"]);
+});
+
+test("a tier comes from the place under the config, wherever the command starts", (t) => {
+  const w = world(t, {
+    "still-green.json": JSON.stringify({ v: 1, tiers: { large: { files: ["./pkg/e2e/**"] } } }),
+    ...files("pkg/a.test.mjs", "pkg/e2e/b.test.mjs"),
+  });
+  const run = spawnSync(node, [cli, "--tier", "large", node, "--test"], { cwd: join(w.cwd, "pkg"), env: w.env });
+  assert.equal(run.status, 0);
+  assert.deepEqual(
+    w.record().files.map(([path]) => path),
+    ["pkg/e2e/b.test.mjs"],
+  );
 });
 
 test("shards split the tier's files, each once", (t) => {
