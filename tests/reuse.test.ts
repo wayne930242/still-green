@@ -305,6 +305,13 @@ test("a run that proves too little is not reused", (t) => {
       /tree, untracked changed during the run/,
     ],
     ["a file the project names", {}, [], /a\.test\.mjs is in noReuse/, { noReuse: ["./a.*"] }],
+    [
+      "a folder the project names",
+      { "tests/history/b.test.mjs": suite["pass.test.mjs"] },
+      ["tests/history/b.test.mjs"],
+      /tests\/history\/b\.test\.mjs is in noReuse/,
+      { noReuse: ["tests/history"] },
+    ],
     ["a module from outside", {}, ["--import", "../temp/setup.mjs"], /--import leads out of the checkout/],
   ] as [string, Record<string, string>, string[], RegExp, object?][]) {
     const w = repo(t, { ...files, ...more }, { config });

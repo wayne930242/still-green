@@ -98,6 +98,21 @@ test("a tier comes from the place under the config, wherever the command starts"
   );
 });
 
+test("a folder named large holds large files only", (t) => {
+  const paths = [
+    "tests/a.test.mjs",
+    "tests/e2e-not/b.test.mjs",
+    "tests/e2e/c.test.mjs",
+    "tests/e2e/deep/.x/d.test.mjs",
+  ];
+  for (const folder of ["tests/e2e", "./tests/e2e/", "tests/*2e"]) {
+    const tiers = { large: { files: [folder] } };
+    const w = world(t, { "still-green.json": JSON.stringify({ v: 1, tiers }), ...files(...paths) });
+    const tier = (name: string) => ran(w, ["--tier", name, node, "--test", ...paths]).paths;
+    assert.deepEqual([tier("small"), tier("large")], [paths.slice(0, 2), paths.slice(2)], folder);
+  }
+});
+
 test("shards split the tier's files, each once", (t) => {
   const small = ["a", "b", "c", "d", "e"].map((name) => `${name}.test.mjs`);
   const w = world(t, { ...config, ...files(...small, "a.large.test.mjs", "c.large.test.mjs") });

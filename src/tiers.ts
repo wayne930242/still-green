@@ -4,10 +4,12 @@ import { testPatterns } from "./adapters/node.ts";
 import type { Command } from "./child.ts";
 import { type Config, findProject } from "./config.ts";
 
-/** A test file is large when the config's globs say so by its place; every other file is small. */
+/** A test file is large when a glob of the config matches it or a folder it is in; every other file is small. */
 export function tierOf(path: string, config: Config | null): "small" | "large" {
-  const globs = config?.tiers?.large?.files ?? [];
-  return globs.some((glob) => posix.matchesGlob(path, glob.replace(/^(\.\/)+/, ""))) ? "large" : "small";
+  const globs = (config?.tiers?.large?.files ?? []).map((glob) => glob.replace(/^(\.\/)+|\/+$/g, ""));
+  const steps = path.split("/");
+  const places = steps.map((_, at) => steps.slice(0, at + 1).join("/"));
+  return globs.some((glob) => places.some((place) => posix.matchesGlob(place, glob))) ? "large" : "small";
 }
 
 export const tierNames = ["small", "large", "all"] as const;

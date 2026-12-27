@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Plan } from "./adapter.ts";
 import type { Command } from "./child.ts";
@@ -197,7 +197,7 @@ function refusal(
   const silent = report.files.find((file) => file.tests === 0);
   if (silent) return `${show(silent.file)} ran no test`;
   for (const { file } of report.files) {
-    if (inputs?.noReuse.some((path) => relative(path, file) === "")) return `${show(file)} is in noReuse`;
+    if (inputs?.noReuse.some((path) => within(path, file))) return `${show(file)} is in noReuse`;
     if (tierOf(pathIn(project, file), project.config) === "large") return `${show(file)} is in the large tier`;
     if (!inputs?.has(file)) return `${show(file)} is neither in git nor an input`;
   }

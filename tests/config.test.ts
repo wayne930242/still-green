@@ -13,8 +13,8 @@ const full = {
   noReuse: ["tests/twin.test.ts"],
   ignoreEnv: ["MINE"],
   facts: [["git", "--version"]],
-  tiers: { large: { files: ["tests/**/*.large.test.ts"], reuse: "24h" } },
-  small: { file: "30s", network: "report", reuse: false },
+  tiers: { large: { files: ["tests/**/*.large.test.ts"] } },
+  small: { file: "30s", reuse: false },
   budget: "10m",
 };
 
@@ -49,6 +49,14 @@ test("a config with a word nobody knows, or a wrong value, is refused by name", 
     [{ small: { reuse: true } }, /"small\.reuse" cannot be true/],
     [{ tiers: { large: { file: ["a"] } } }, /unknown "tiers\.large\.file"/],
     [{ tiers: [] }, /tiers is no object/],
+    // They have no effect, and whoever writes them expects one.
+    [{ tiers: { heavy: { files: ["a"] } } }, /unknown "tiers\.heavy"/],
+    [{ tiers: { small: { reuse: false } } }, /unknown "tiers\.small"/],
+    [{ tiers: { large: { reuse: "24h" } } }, /unknown "tiers\.large\.reuse"/],
+    [{ tiers: { large: { project: ["a"] } } }, /unknown "tiers\.large\.project"/],
+    [{ tiers: { large: { category: ["a"] } } }, /unknown "tiers\.large\.category"/],
+    [{ tiers: { large: { marker: ["a"] } } }, /unknown "tiers\.large\.marker"/],
+    [{ small: { network: "refuse" } }, /unknown "small\.network"/],
   ] as const) {
     w.write("still-green.json", JSON.stringify({ ...full, ...change }));
     assert.throws(() => findProject(w.cwd), message);

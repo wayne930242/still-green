@@ -1,15 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-/** Which tests belong to a tier, by the marks each runner already has, and how long a pass of it holds. */
-export interface Tier {
-  files?: string[];
-  project?: string[];
-  category?: string[];
-  marker?: string[];
-  reuse?: string | false;
-}
-
 /** `still-green.json`. */
 export interface Config {
   v: 1;
@@ -20,8 +11,9 @@ export interface Config {
   noReuse?: string[];
   ignoreEnv?: string[];
   facts?: string[][];
-  tiers?: Record<string, Tier>;
-  small?: { file?: string; network?: "report" | "refuse"; reuse?: string | false };
+  /** The large tier's files. All others are small. */
+  tiers?: { large?: { files?: string[] } };
+  small?: { file?: string; reuse?: string | false };
   budget?: string;
 }
 
@@ -77,16 +69,9 @@ const one =
   (value) =>
     of.includes(value);
 
-const tier: Record<keyof Tier, Check> = {
-  files: list(text),
-  project: list(text),
-  category: list(text),
-  marker: list(text),
-  reuse,
-};
+const large: Record<keyof NonNullable<NonNullable<Config["tiers"]>["large"]>, Check> = { files: list(text) };
 const small: Record<keyof NonNullable<Config["small"]>, Check> = {
   file: duration,
-  network: one("report", "refuse"),
   reuse,
 };
 const top: Record<Exclude<keyof Config, "tiers" | "small">, Check> = {
@@ -101,7 +86,7 @@ const top: Record<Exclude<keyof Config, "tiers" | "small">, Check> = {
   budget: duration,
 };
 
-/** Refuses what it does not know: a misspelt `noReuse` would otherwise allow a reuse the project forbids. */
+/** Refuses what it does not know and what has no effect: a misspelt `noReuse` would otherwise allow a reuse the project forbids. */
 function readConfig(file: string): Config {
   const config = asObject(JSON.parse(readFileSync(file, "utf8")), fileName);
   const { tiers = {}, small: limits = {}, ...rest } = config;
@@ -109,7 +94,8 @@ function readConfig(file: string): Config {
   verify(rest, top, "");
   verify(asObject(limits, "small"), small, "small.");
   for (const [name, value] of Object.entries(asObject(tiers, "tiers"))) {
-    verify(asObject(value, `tiers.${name}`), tier, `tiers.${name}.`);
+    if (name !== "large") throw new Error(`${fileName}: unknown "tiers.${name}"`);
+    verify(asObject(value, "tiers.large"), large, "tiers.large.");
   }
   return config as unknown as Config;
 }
