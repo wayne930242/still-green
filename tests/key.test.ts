@@ -483,6 +483,17 @@ test("a name whose case changed counts", (t) => {
   changes(w, "case", () => renameSync(join(w.cwd, "Name.txt"), join(w.cwd, "name.txt")));
 });
 
+test("a checkout under a second name is the same checkout", { skip: !posix }, (t) => {
+  // Windows gives a folder two names by itself: RUNNER~1 and runneradmin.
+  const w = repo(t, { ...ignoring.files, "a.txt": "" }, ignoring.how);
+  w.write("dist/gui/index.html", "1");
+  const other = join(w.temp, "other");
+  symlinkSync(w.cwd, other);
+  const inputs = clean(w, { cwd: other });
+  assert.equal(inputs.hash, clean(w).hash);
+  assert.deepEqual([inputs.has(join(other, "a.txt")), inputs.has(join(other, "dist/gui/index.html"))], [true, true]);
+});
+
 test("what the tests can read is known: git's files and the inputs, nothing else", (t) => {
   const w = repo(t, { ...ignoring.files, "a.txt": "" }, ignoring.how);
   w.write("dist/gui/index.html", "1");

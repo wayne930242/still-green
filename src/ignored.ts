@@ -1,5 +1,5 @@
 import { createHash, type Hash } from "node:crypto";
-import { globSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { globSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import type { Project } from "./config.ts";
 import { type Checkout, leaves, within } from "./tree.ts";
@@ -27,7 +27,9 @@ export const matching = (root: string, entries: string[] = []) =>
     return { entry, paths: globSync(entry, { cwd: root, exclude }).map((path) => resolve(root, path)) };
   });
 
-export function readIgnored(checkout: Checkout, { root, config }: Project): Ignored {
+export function readIgnored(checkout: Checkout, { root: named, config }: Project): Ignored {
+  // A folder may have two names, as RUNNER~1 on Windows. Here all paths begin with git's.
+  const root = realpathSync.native(named);
   const faults: string[] = [];
   const modules: string[] = [];
   const secrets = createHash("sha256");
@@ -74,6 +76,9 @@ export function readIgnored(checkout: Checkout, { root, config }: Project): Igno
       faults.push(`link ${show(path)} leaves the checkout`);
     else add(read, path);
   }
-  const has = (file: string) => checkout.files.has(show(file)) || covers(inputs, file);
+  const has = (file: string) => {
+    const path = join(root, relative(named, file));
+    return checkout.files.has(show(path)) || covers(inputs, path);
+  };
   return { inputs: read.digest("hex"), secrets: secrets.digest("hex"), modules, has, faults };
 }
