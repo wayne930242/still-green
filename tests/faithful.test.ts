@@ -56,7 +56,7 @@ test("a command that cannot start gives the shell's code and no record", (t) => 
 /** Counts what reaches it, says `ready`, and ends 9 some time after the first signal. */
 const counter = `import { writeFileSync } from "node:fs";
   let count = 0;
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]) process.on(signal, () => {
     count += 1;
     writeFileSync("count", signal + " " + count);
     if (count === 1) setTimeout(() => process.exit(9), 700);
@@ -64,7 +64,7 @@ const counter = `import { writeFileSync } from "node:fs";
   setTimeout(() => process.exit(1), 15000);
   writeFileSync(process.argv[2], "ready\\n");`;
 
-for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) {
+for (const signal of ["SIGTERM", "SIGHUP", "SIGINT", "SIGQUIT"] as const) {
   test(`${signal} sent to still-green reaches the command, which ends in its own way`, { skip: !posix }, async (t) => {
     const w = world(t, { "counter.mjs": counter });
     // Detached: without a terminal, as in CI.
@@ -83,16 +83,17 @@ for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) {
   });
 }
 
-for (const [where, redirect] of [
-  ["on the terminal", ""],
-  ["with its output in a file", " </dev/null >out 2>&1"],
+for (const [key, signal, where, redirect] of [
+  ["c", "SIGINT", "on the terminal", ""],
+  ["c", "SIGINT", "with its output in a file", " </dev/null >out 2>&1"],
+  ["\\", "SIGQUIT", "on the terminal", ""],
 ]) {
-  test(`Ctrl-C reaches the command once, ${where}`, terminal, (t) => {
+  test(`Ctrl-${key} reaches the command once, ${where}`, terminal, (t) => {
     const w = world(t, { "counter.mjs": counter });
     const line = `exec "${node}" "${cli}" "${node}" counter.mjs /dev/tty${redirect}`;
-    const { code } = w.bare(["python3", pty, "--ctrl-c", "sh", "-c", line]);
+    const { code } = w.bare(["python3", pty, `--ctrl-${key}`, "sh", "-c", line]);
     assert.equal(code, 9);
-    assert.equal(readFileSync(join(w.cwd, "count"), "utf8"), "SIGINT 1");
+    assert.equal(readFileSync(join(w.cwd, "count"), "utf8"), `${signal} 1`);
     assert.equal(w.record().verdict, "stopped");
   });
 }

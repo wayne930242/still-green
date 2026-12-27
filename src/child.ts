@@ -21,9 +21,11 @@ export interface Ended {
 }
 
 const windows = process.platform === "win32";
-const passedOn: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+const passedOn: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"];
+/** What Ctrl-C and Ctrl-\ send. */
+const typed: NodeJS.Signals[] = ["SIGINT", "SIGQUIT"];
 /** Signals that stop a command. Any other one means that it crashed. */
-const stopping: (string | null)[] = [...passedOn, "SIGKILL"];
+const stopping: (string | null)[] = ["SIGINT", "SIGTERM", "SIGHUP", "SIGKILL"];
 
 /**
  * Runs the command on our own stdin, stdout and stderr and waits for it. Never rejects.
@@ -41,6 +43,18 @@ export function runChild(command: Command, onStart: () => void = () => {}): Prom
       resolve({ code: missing ? 127 : 126, signal: null, stopped, notStarted: `${program}: ${why}` });
     };
     let child: ChildProcess;
+    const onSignal = (signal: NodeJS.Signals) => {
+      stopped = true;
+      // On Windows a console event reaches the child by itself, and `kill` would end it at once.
+      if (windows || (typed.includes(signal) && fromTerminal())) return;
+      child.kill(signal);
+    };
+    // Before the start: a signal that came right after it would end us and leave the command alone.
+    for (const signal of passedOn) process.on(signal, onSignal);
+    const release = () => {
+      for (const signal of passedOn) process.removeListener(signal, onSignal);
+    };
+
     try {
       child = spawn(how.program, how.args, {
         cwd: command.cwd,
@@ -49,20 +63,10 @@ export function runChild(command: Command, onStart: () => void = () => {}): Prom
         ...(how.verbatim ? { windowsVerbatimArguments: true } : {}),
       });
     } catch (error) {
+      release();
       failed(error as NodeJS.ErrnoException);
       return;
     }
-
-    const onSignal = (signal: NodeJS.Signals) => {
-      stopped = true;
-      // On Windows a console event reaches the child by itself, and `kill` would end it at once.
-      if (windows || (signal === "SIGINT" && fromTerminal())) return;
-      child.kill(signal);
-    };
-    for (const signal of passedOn) process.on(signal, onSignal);
-    const release = () => {
-      for (const signal of passedOn) process.removeListener(signal, onSignal);
-    };
 
     child.once("spawn", onStart);
     child.once("exit", (code, signal) => {
@@ -78,7 +82,7 @@ export function runChild(command: Command, onStart: () => void = () => {}): Prom
 }
 
 /**
- * Whether a SIGINT came from Ctrl-C. A terminal sends it to its whole foreground group, so the child has it already,
+ * Whether a signal came from Ctrl-C or Ctrl-\. A terminal sends it to its whole foreground group, so the child has it already,
  * and many runners take a second one as "drop everything".
  */
 function fromTerminal(): boolean {

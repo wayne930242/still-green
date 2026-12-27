@@ -216,24 +216,26 @@ test("a red of another command counts, however it was seen", { skip: !posix }, a
     runs(w, /failed .* on the same inputs/);
   }
 
-  const w = repo(t, { ...files, "fail.test.mjs": slow });
-  passes(w);
-  const child = spawn(node, [cli, node, "--test", "fail.test.mjs"], {
-    cwd: w.cwd,
-    env: w.env,
-    stdio: "ignore",
-    detached: true,
-  });
-  const ended = new Promise((resolve) => child.once("exit", resolve));
-  const events = () =>
-    readdirSync(w.temp, { recursive: true, encoding: "utf8" })
-      .filter((name) => name.endsWith("events"))
-      .some((name) => readFileSync(join(w.temp, name), "utf8").includes('"failed"'));
-  while (!events() && child.exitCode === null) await new Promise((r) => setTimeout(r, 20));
-  child.kill("SIGTERM");
-  await ended;
-  assert.equal(last(w).verdict, "stopped");
-  runs(w, /failed .* on the same inputs/);
+  for (const signal of ["SIGTERM", "SIGQUIT"] as const) {
+    const w = repo(t, { ...files, "fail.test.mjs": slow });
+    passes(w);
+    const child = spawn(node, [cli, node, "--test", "fail.test.mjs"], {
+      cwd: w.cwd,
+      env: w.env,
+      stdio: "ignore",
+      detached: true,
+    });
+    const ended = new Promise((resolve) => child.once("exit", resolve));
+    const events = () =>
+      readdirSync(w.temp, { recursive: true, encoding: "utf8" })
+        .filter((name) => name.endsWith("events"))
+        .some((name) => readFileSync(join(w.temp, name), "utf8").includes('"failed"'));
+    while (!events() && child.exitCode === null) await new Promise((r) => setTimeout(r, 20));
+    child.kill(signal);
+    await ended;
+    runs(w, /failed .* on the same inputs/);
+    assert.equal(w.records().filter(({ verdict }) => verdict === "stopped").length, 1, signal);
+  }
 });
 
 test("a red that cannot be marked is said, and its key is not reused", (t) => {

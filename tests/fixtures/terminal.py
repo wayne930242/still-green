@@ -1,6 +1,6 @@
 """Runs a command on a terminal of its own and prints what the terminal shows.
 
-terminal.py [--ctrl-c] command...   With --ctrl-c, types Ctrl-C once the terminal shows "ready".
+terminal.py [--ctrl-X] command...   With --ctrl-c or --ctrl-\\, types that once the terminal shows "ready".
 """
 import os
 import pty
@@ -8,7 +8,7 @@ import sys
 import time
 
 args = sys.argv[1:]
-interrupt = args[0] == "--ctrl-c"
+interrupt = {"--ctrl-c": b"\x03", "--ctrl-\\": b"\x1c"}.get(args[0])
 if interrupt:
     args = args[1:]
 
@@ -33,8 +33,8 @@ while True:
         break
     shown += data
     if interrupt and b"ready" in shown:
-        interrupt = False
-        os.write(terminal, b"\x03")
+        os.write(terminal, interrupt)
+        interrupt = None
 
 if status is None:
     _, status = os.waitpid(pid, 0)
