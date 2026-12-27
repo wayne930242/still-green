@@ -39,6 +39,9 @@ export function repo(
   git("init", "-q", `--object-format=${format}`);
   git("config", "core.filemode", "true");
   git("config", "core.autocrlf", "false");
+  // Git tidies in the background after a commit; its lock file comes and goes while a test reads the folder.
+  git("config", "maintenance.auto", "false");
+  git("config", "gc.auto", "0");
   if (config !== null) write("still-green.json", JSON.stringify({ v: 1, project: "app", git: "tree", ...config }));
   for (const [name, text] of Object.entries(files)) write(name, text);
   const commit = () => {
