@@ -360,11 +360,12 @@ test("coverage that a tool around still-green collects is a run of its own", (t)
   assert.match(last(w).why ?? "", /NODE_V8_COVERAGE/);
 });
 
-test("an option of NODE_OPTIONS counts whether its value stands behind a space or a sign", (t) => {
+const isolated = { skip: !process.allowedNodeEnvironmentFlags.has("--test-isolation") && "not taken from there" };
+test("an option of NODE_OPTIONS counts whether its value stands behind a space or a sign", isolated, (t) => {
   const w = repo(t, files);
   for (const NODE_OPTIONS of ["--experimental-test-isolation=none", "--experimental-test-isolation none"]) {
-    // Asked, not run: Node 22 does not take the option from there.
-    assert.match(go(w, ["why", ...command], { env: { NODE_OPTIONS } }).out, /without isolation/, NODE_OPTIONS);
+    assert.equal(go(w, command, { env: { NODE_OPTIONS } }).ran, 1);
+    assert.match(last(w).why ?? "", /isolation/, NODE_OPTIONS);
   }
 });
 
