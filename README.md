@@ -23,9 +23,9 @@ Put it directly in front of the test runner: in front of `npm test` it sees only
 
 The command gets its arguments, folder, stdin, stdout and stderr directly.
 Its exit code is the answer, and when a signal ends it, the same signal ends still-green.
-still-green passes SIGTERM, SIGHUP and SIGINT on and waits for the command.
-Ctrl-C in a terminal reaches the command from the terminal, so still-green does not send it again.
-A SIGINT that another program sends to still-green alone, while it runs in the foreground of a terminal, looks the same and is not passed on.
+still-green passes SIGTERM, SIGHUP, SIGINT and SIGQUIT on and waits for the command.
+Ctrl-C and Ctrl-\ in a terminal reach the command from the terminal, so still-green does not send them again.
+A SIGINT or SIGQUIT that another program sends to still-green alone, while it runs in the foreground of a terminal, looks the same and is not passed on.
 If the record cannot be written, still-green says so on stderr, and the answer stays the command's.
 
 There is one exception.
@@ -62,7 +62,7 @@ With a [`still-green.json`](#configuration), a command that passed in the last 2
 still-green: not run: passed 14 min ago on the same inputs (run 7f3a9c11, 3 files, 41 tests, 12 s). Again: --fresh "<why>"
 ```
 
-The inputs are the command, the files of the checkout as they lie on disk, the commit, installed packages, `.env*` files, the environment, the versions of Node, the system and still-green, the time zone, and what the configuration adds.
+The inputs are the command, the project's folder in the checkout, the files of the checkout as they lie on disk and whether git tracks them, the commit, installed packages, `.env*` files, the environment, the versions of Node, the system and still-green, the time zone, and what the configuration adds.
 Another worktree on the same machine has the same inputs when all of these are equal.
 
 | Command | Effect |
@@ -75,8 +75,9 @@ In doubt the command runs. That is so when
 
 - something failed on the same inputs before, in this command or another one, even if it passed since;
 - a file that git ignores is not declared, a link leaves the checkout, or git cannot vouch for the files (a submodule that is not clean, a nested repository, a filter, converted line ends, `core.filemode=false`);
-- a test file is large, ran no test, or connected to another machine;
-- a file changed during the run;
+- a test file is large, ran no test, or reached another machine over TCP or UDP;
+- a file was written during the run and is no output, even if its content is the same as before;
+- `NODE_OPTIONS` holds a quote;
 - the run asks for more than an answer, such as coverage or a report for a machine;
 - still-green knows only the exit code of the runner.
 
@@ -86,14 +87,21 @@ It only watches.
 still-green cannot see everything a test depends on. These stay open:
 
 - files outside the checkout that a test opens by itself, and programs it finds on `PATH`: name their versions as `facts`;
-- a wrong line in `outputs`, and packages edited by hand in `node_modules`;
+- a wrong line in `outputs`;
+- a file that changed or went missing inside an installed package of the same version. In a package with an install script only a change that keeps the file's size stays unseen;
+- settings above the git root, such as a `package.json` there with `"type": "module"`;
+- the path of the checkout and its kind: in a linked worktree `.git` is a file, so a test that reads `.git/HEAD` passes only in the main checkout. Name such a test in `noReuse`;
+- tags, branches and what is staged. Name a test that reads them in `noReuse`;
+- the clock: a test that begins to fail on a certain date stays green until the pass is too old, 24 hours by default;
+- an edit that keeps a file's size and puts its old time back within the same second, which git does not notice;
 - state an earlier test left behind, empty folders, and services on the same machine;
-- connections made by a program that a test starts;
+- connections made by a program that a test starts, and names a test only looks up in DNS;
+- a failure in a run whose still-green was ended by SIGKILL: it leaves no mark, so an older pass still holds;
 - a failure seen only on another machine.
 
 ## Tiers and times
 
-A test file is large when a glob in `tiers.large.files` matches its path, and small otherwise, so a new file needs no list.
+A test file is large when a glob in `tiers.large.files` matches its path or a folder it is in, and small otherwise, so a new file needs no list.
 `--tier small` runs the small files among those a `node --test` command names, `--tier large` the large ones.
 A tier without a file ends 126.
 Large files always run: a pass that holds one is never reused.
@@ -159,18 +167,18 @@ The nearest one from the working folder up to the git root counts, and paths in 
 
 | Key | Meaning |
 |---|---|
-| `git` | `"commit"` (default): another commit is another input. `"tree"`: only the files count, so tests on uncommitted files still hold after the commit. Choose it when no test reads the commit or the history. |
+| `git` | `"commit"` (default): another commit is another input. `"tree"`: only the files count, so tests on uncommitted files still hold after the commit, except that a new or deleted file costs one more run. Choose it when no test reads the commit or the history. Neither covers tags, branches or what is staged. |
 | `inputs` | Files git ignores and tests read, such as a build. They count. |
 | `outputs` | Files git ignores and no test reads. |
-| `noReuse` | Test files that depend on more than the inputs, such as the history or another checkout. A run with one of them is never reused. |
+| `noReuse` | Test files, or folders of them, that depend on more than the inputs, such as the history or another checkout. A run with one of them is never reused. |
 | `facts` | Commands whose output counts. |
 | `ignoreEnv` | Variables that do not count. still-green already leaves out those that tell only the terminal, the session or the number of workers. |
-| `tiers.large.files` | The large test files. |
+| `tiers.large.files` | The large test files, or folders of them. |
 | `small.file`, `budget` | How long a small file and the whole may take. |
 | `small.reuse` | How long a pass holds: `"24h"` unless you say otherwise. `false` turns reuse off. |
 
 Paths and globs are relative to the file's folder.
-[`src/config.ts`](src/config.ts) lists every key the file may have. `small.network` does not refuse connections yet.
+[`src/config.ts`](src/config.ts) lists every key the file may have.
 With an unknown key or a wrong value still-green names the mistake, runs the command and records nothing.
 
 ## Development
