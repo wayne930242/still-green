@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Adapter, Plan } from "./adapter.ts";
+import { type Adapter, type Plan, scratchFile } from "./adapter.ts";
 import { other } from "./adapters/other.ts";
 import { type Command, type Ended, runChild } from "./child.ts";
 import { findProject } from "./config.ts";
@@ -52,7 +52,8 @@ export async function run(command: Command, options: Options, adapters: Adapter[
   const env = { ...command.env, [runVariable]: id, [eventsVariable]: events };
   const load = currentLoad();
   const began = performance.now();
-  const argv = narrow(question?.key ? watched(plan.argv) : plan.argv);
+  const words = plan.argv.map((word) => word.replace(scratchFile, () => join(scratch, "printed")));
+  const argv = narrow(question?.key ? watched(words) : words);
   const ended = await runChild({ ...command, argv, env }, () => {
     try {
       prune(folder);

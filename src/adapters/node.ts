@@ -1,9 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
-import { devNull } from "node:os";
 import { basename, resolve } from "node:path";
 import { isatty } from "node:tty";
-import { type Adapter, hidden, nameOnly, type Plan, shown, type Word } from "../adapter.ts";
+import { type Adapter, hidden, nameOnly, type Plan, scratchFile, shown, type Word } from "../adapter.ts";
 import type { Command } from "../child.ts";
 import { which } from "../which.ts";
 
@@ -138,8 +137,9 @@ function reporters(command: Command, program: string, inherited: Split, typed: S
   const placedBefore = count(inherited, "--test-reporter-destination");
   const placedAfter = count(typed, "--test-reporter-destination");
 
-  // Ours writes nothing. Sent to stderr it would make Node colour the test processes whenever that is a terminal.
-  const [ours, silent] = [`--test-reporter=${reporterUrl()}`, `--test-reporter-destination=${devNull}`];
+  // Ours prints nothing. Sent to stderr it would make Node colour the test processes whenever that is a terminal, and
+  // Node cannot flush a null device on every system.
+  const [ours, silent] = [`--test-reporter=${reporterUrl()}`, `--test-reporter-destination=${scratchFile}`];
   const theirs = "--test-reporter-destination=stdout";
   if (placedBefore + placedAfter === 0) {
     const usual = isatty(1) || version >= 23 ? "spec" : "tap";

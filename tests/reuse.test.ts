@@ -363,8 +363,8 @@ test("coverage that a tool around still-green collects is a run of its own", (t)
 test("an option of NODE_OPTIONS counts whether its value stands behind a space or a sign", (t) => {
   const w = repo(t, files);
   for (const NODE_OPTIONS of ["--experimental-test-isolation=none", "--experimental-test-isolation none"]) {
-    assert.equal(go(w, command, { env: { NODE_OPTIONS } }).ran, 1);
-    assert.match(last(w).why ?? "", /isolation/, NODE_OPTIONS);
+    // Asked, not run: Node 22 does not take the option from there.
+    assert.match(go(w, ["why", ...command], { env: { NODE_OPTIONS } }).out, /without isolation/, NODE_OPTIONS);
   }
 });
 

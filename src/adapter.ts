@@ -25,6 +25,9 @@ export interface Plan {
   typed: { files: boolean; names: boolean };
 }
 
+/** Stands in a plan's words for a file of the run's own, which goes with it. */
+export const scratchFile = "\0scratch";
+
 /** Knows one runner. `null` means the command is not this runner's. */
 export type Adapter = (command: Command) => Plan | null;
 
