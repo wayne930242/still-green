@@ -62,7 +62,7 @@ With a [`still-green.json`](#configuration), a command that passed in the last 2
 still-green: not run: passed 14 min ago on the same inputs (run 7f3a9c11, 3 files, 41 tests, 12 s). Again: --fresh "<why>"
 ```
 
-The inputs are the command, the project's folder in the checkout, the files of the checkout as they lie on disk and whether git tracks them, the commit, installed packages, `.env*` files, the environment, the versions of Node, the system and still-green, the time zone, and what the configuration adds.
+The inputs are the command, the project's folder in the checkout, the files of the checkout as they lie on disk and whether git tracks them, the commit, installed packages, `.env*` files, the environment, whether the output goes to a terminal, the versions of Node, the system and still-green, the time zone, and what the configuration adds.
 Another worktree on the same machine has the same inputs when all of these are equal.
 
 | Command | Effect |
@@ -76,9 +76,10 @@ In doubt the command runs. That is so when
 - something failed on the same inputs before, in this command or another one, even if it passed since;
 - a file that git ignores is not declared, a link leaves the checkout, or git cannot vouch for the files (a submodule that is not clean, a nested repository, a filter, converted line ends, `core.filemode=false`);
 - a test file is large, ran no test, or reached another machine over TCP or UDP;
-- a file was written during the run and is no output, even if its content is the same as before;
+- a file was written during the run and is no output, even if its content is the same as before, or one came and went in a folder where no output is made;
 - `NODE_OPTIONS` holds a quote;
-- the run asks for more than an answer, such as coverage or a report for a machine;
+- a path in `noReuse`, or a plain path in `tiers.large.files`, matches nothing;
+- the run asks for more than an answer, such as coverage (also when a tool such as `c8` stands before still-green) or a report for a machine;
 - still-green knows only the exit code of the runner.
 
 To see connections, still-green loads [`preload/connect.cjs`](preload/connect.cjs) into each test process of a project that reuses.
@@ -97,7 +98,8 @@ still-green cannot see everything a test depends on. These stay open:
 - state an earlier test left behind, empty folders, and services on the same machine;
 - connections made by a program that a test starts, and names a test only looks up in DNS;
 - a failure in a run whose still-green was ended by SIGKILL: it leaves no mark, so an older pass still holds;
-- a failure seen only on another machine.
+- the time a file was written, for a test that compares such times;
+- a failure seen only on another machine. Records are meant for one machine: do not share their folder between two.
 
 ## Tiers and times
 

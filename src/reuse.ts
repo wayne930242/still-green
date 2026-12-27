@@ -1,7 +1,9 @@
 import { existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { isatty } from "node:tty";
 import { fileURLToPath } from "node:url";
 import type { Plan } from "./adapter.ts";
+import { split } from "./adapters/node.ts";
 import type { Command } from "./child.ts";
 import { milliseconds, type Project } from "./config.ts";
 import type { Report } from "./events.ts";
@@ -47,7 +49,10 @@ function ask({ command, tier, plan, project }: Subject): Question | null {
     const [args = [], select = []] = [plan.args, plan.select].map((list) => list.map((word) => word.raw));
     // The files a tier chose, too: they were listed before the inputs were read.
     const chosen = tier && [tier.tier, tier.narrow(select)];
-    const key = digest([inputs.hash, plan.runner, pathIn(project, command.cwd), plan.shard, args, select, chosen]);
+    // On a terminal Node colours its test processes, and so what they start may write something else.
+    const shown = [isatty(1), isatty(2)];
+    const place = pathIn(project, command.cwd);
+    const key = digest([inputs.hash, plan.runner, place, plan.shard, args, select, chosen, shown]);
     const faults = [...tierFaults(tier), ...inputs.faults, ...wordFaults(command, plan, inputs)];
     return { inputs, key, faults, hold };
   } catch (error) {
@@ -68,7 +73,9 @@ function wordFaults({ cwd, env }: Command, plan: Plan, inputs: Inputs): string[]
   const faults: string[] = [];
   // Node splits these words otherwise than at each space.
   if (/["']/.test(env.NODE_OPTIONS ?? "")) faults.push("NODE_OPTIONS holds a quote");
-  const inherited = (env.NODE_OPTIONS ?? "").split(/\s+/).filter(Boolean);
+  if (env.NODE_V8_COVERAGE) faults.push("NODE_V8_COVERAGE asks for a run");
+  const { options, rest } = split((env.NODE_OPTIONS ?? "").split(/\s+/).filter(Boolean));
+  const inherited = [...options.map(({ word }) => word), ...rest];
   for (const word of [...plan.args.map(({ raw }) => raw), ...inherited]) {
     const at = word.startsWith("-") ? word.indexOf("=") : -1;
     const [name, value] = at < 0 ? [word, word] : [word.slice(0, at), word.slice(at + 1)];
@@ -152,7 +159,7 @@ function differences(before: Partial<RunRecord["parts"]>, now: Parts): string {
   const [then, today] = [before.env ?? {}, now.env];
   const env = Object.keys({ ...then, ...today }).filter((name) => then[name] !== today[name]);
   const all = [...names, ...env.map((name) => `env ${name}`)];
-  return `${all.join(", ") || "something a record does not show, such as a .env file or a hidden word"} changed`;
+  return `${all.join(", ") || "something a record does not show, such as a .env file, a hidden word or a terminal"} changed`;
 }
 
 /**
@@ -199,7 +206,8 @@ function refusal(
   const silent = report.files.find((file) => file.tests === 0);
   if (silent) return `${show(silent.file)} ran no test`;
   for (const { file } of report.files) {
-    if (inputs?.noReuse.some((path) => within(path, file))) return `${show(file)} is in noReuse`;
+    const real = existsSync(file) ? realpathSync.native(file) : file;
+    if (inputs?.noReuse.some((path) => within(path, file) || within(path, real))) return `${show(file)} is in noReuse`;
     if (tierOf(pathIn(project, file), project.config) === "large") return `${show(file)} is in the large tier`;
     if (!inputs?.has(file)) return `${show(file)} is neither in git nor an input`;
   }

@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { cli, posix, suite, untimed, world } from "./world.ts";
+import { cli, posix, pty, suite, terminal, untimed, world } from "./world.ts";
 
 const node = process.execPath;
-const pty = join(import.meta.dirname, "fixtures", "terminal.py");
-const python = posix && spawnSync("python3", ["--version"]).status === 0;
-const terminal = { skip: python ? false : "needs python3 and a POSIX terminal" };
 
 test("the command's exit code is the answer", (t) => {
   const w = world(t);
@@ -167,6 +164,29 @@ test("the output stays the same: on a terminal", terminal, (t) => {
   const bare = screen(command);
   assert.ok(bare.includes("\x1b["), "coloured");
   assert.equal(withoutWarning(screen([node, cli, ...command])), untimed(bare));
+});
+
+test("the tests' colours stay the same when only stderr is a terminal", terminal, (t) => {
+  const says = `import test from "node:test"; import { writeFileSync } from "node:fs";
+    test("says", () => writeFileSync("colour", String(process.env.FORCE_COLOR)));`;
+  const w = world(t, { "a.test.mjs": says });
+  const colour = (...words: string[]) => {
+    const { code, out } = w.bare([
+      "python3",
+      pty,
+      "sh",
+      "-c",
+      '"$@" >shown',
+      "sh",
+      ...words,
+      node,
+      "--test",
+      "a.test.mjs",
+    ]);
+    assert.equal(code, 0, out);
+    return readFileSync(join(w.cwd, "colour"), "utf8");
+  };
+  assert.equal(colour(node, cli), colour());
 });
 
 /** Our reporter is TypeScript here and JavaScript in the package; Node 22 warns about the first. */

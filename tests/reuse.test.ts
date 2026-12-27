@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { RunRecord } from "../src/record.ts";
 import { counted, node, repo } from "./repo.ts";
-import { cli, posix, suite, world } from "./world.ts";
+import { cli, posix, pty, suite, terminal, world } from "./world.ts";
 
 const command = [node, "--test", "a.test.mjs"];
 const files = { "a.test.mjs": counted };
@@ -326,6 +326,22 @@ test("a run that proves too little is not reused", (t) => {
       [],
       /v\.txt was written during the run/,
     ],
+    [
+      "a file that is there only during the run",
+      {
+        "b.test.mjs": `${suite["pass.test.mjs"]} import { rmSync, writeFileSync } from "node:fs";
+          writeFileSync("local.js", ""); rmSync("local.js");`,
+      },
+      [],
+      /the folder \. was written during the run/,
+    ],
+    [
+      "a large place that is not there",
+      {},
+      [],
+      /tiers\.large\.files tests\/lagre matches nothing/,
+      { tiers: { large: { files: ["tests/lagre"] } } },
+    ],
     ["a module from outside", {}, ["--import", "../temp/setup.mjs"], /--import leads out of the checkout/],
   ] as [string, Record<string, string>, string[], RegExp, object?][]) {
     const w = repo(t, { ...files, ...more }, { config });
@@ -335,6 +351,45 @@ test("a run that proves too little is not reused", (t) => {
     assert.deepEqual([last(w).verdict, last(w).reusable], ["green", false], name);
     assert.match(last(w).why ?? "", why);
   }
+});
+
+test("coverage that a tool around still-green collects is a run of its own", (t) => {
+  const w = repo(t, files);
+  const env = { NODE_V8_COVERAGE: join(w.temp, "coverage") };
+  for (const _ of [1, 2]) assert.deepEqual([go(w, command, { env }).ran, last(w).reusable], [1, false]);
+  assert.match(last(w).why ?? "", /NODE_V8_COVERAGE/);
+});
+
+test("an option of NODE_OPTIONS counts whether its value stands behind a space or a sign", (t) => {
+  const w = repo(t, files);
+  for (const NODE_OPTIONS of ["--experimental-test-isolation=none", "--experimental-test-isolation none"]) {
+    assert.equal(go(w, command, { env: { NODE_OPTIONS } }).ran, 1);
+    assert.match(last(w).why ?? "", /isolation/, NODE_OPTIONS);
+  }
+});
+
+test("noReuse holds in any letter case the disk takes", (t) => {
+  const w = repo(t, { "tests/history/a.test.mjs": counted }, { config: { noReuse: ["Tests/history"] } });
+  const all = [node, "--test", "tests/history/a.test.mjs"];
+  for (const _ of [1, 2]) assert.deepEqual([go(w, all).ran, last(w).reusable], [1, false]);
+  assert.match(last(w).why ?? "", /is in noReuse|matches nothing/);
+});
+
+test("outputs may come and go beside the files of the project", (t) => {
+  const made = `${counted} import { mkdirSync, rmSync } from "node:fs"; rmSync("made", { recursive: true, force: true }); mkdirSync("made");`;
+  const w = repo(t, { "a.test.mjs": made, ".gitignore": "made/\n" }, { config: { outputs: ["made"] } });
+  passes(w);
+  reused(w);
+});
+
+test("a pass through a pipe does not answer for a terminal, where Node colours what the tests start", terminal, (t) => {
+  const w = repo(t, files);
+  passes(w);
+  const shown = () => w.bare(["python3", pty, node, cli, ...command]).out;
+  assert.doesNotMatch(shown(), /not run/);
+  assert.equal(w.ran(), 2);
+  assert.match(shown(), /not run: passed/);
+  reused(w);
 });
 
 test("a path in quotes in NODE_OPTIONS is not followed, so nothing is reused", (t) => {

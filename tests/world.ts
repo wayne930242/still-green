@@ -16,6 +16,10 @@ import type { RunRecord } from "../src/record.ts";
 
 export const cli = join(import.meta.dirname, "..", "src", "cli.ts");
 export const posix = process.platform !== "win32";
+/** Runs a command on a terminal of its own. */
+export const pty = join(import.meta.dirname, "fixtures", "terminal.py");
+const python = posix && spawnSync("python3", ["--version"]).status === 0;
+export const terminal = { skip: python ? false : "needs python3 and a POSIX terminal" };
 
 export interface Result {
   code: number | null;

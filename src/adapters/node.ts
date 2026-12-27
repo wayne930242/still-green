@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
+import { devNull } from "node:os";
 import { basename, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { type Adapter, hidden, nameOnly, type Plan, shown, type Word } from "../adapter.ts";
@@ -91,7 +92,7 @@ interface Split {
 }
 
 /** Splits at the first word that is no option, as Node does. */
-function split(words: string[]): Split {
+export function split(words: string[]): Split {
   const options: Option[] = [];
   for (let i = 0; i < words.length; i++) {
     const word = words[i] ?? "";
@@ -137,7 +138,8 @@ function reporters(command: Command, program: string, inherited: Split, typed: S
   const placedBefore = count(inherited, "--test-reporter-destination");
   const placedAfter = count(typed, "--test-reporter-destination");
 
-  const [ours, silent] = [`--test-reporter=${reporterUrl()}`, "--test-reporter-destination=stderr"];
+  // Ours writes nothing. Sent to stderr it would make Node colour the test processes whenever that is a terminal.
+  const [ours, silent] = [`--test-reporter=${reporterUrl()}`, `--test-reporter-destination=${devNull}`];
   const theirs = "--test-reporter-destination=stdout";
   if (placedBefore + placedAfter === 0) {
     const usual = isatty(1) || version >= 23 ? "spec" : "tap";

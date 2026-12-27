@@ -1,6 +1,6 @@
 import { createHash, type Hash } from "node:crypto";
 import { globSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
-import { basename, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { Project } from "./config.ts";
 import { type Checkout, leaves, within } from "./tree.ts";
 
@@ -15,6 +15,8 @@ export interface Ignored {
   has: (file: string) => boolean;
   /** A file of git's, an input or a `.env` file that was written at that time or later, or null. */
   touched: (since: number) => string | null;
+  /** Whether a file of git's or an input is that path of the project or lies in it. */
+  holds: (path: string) => boolean;
   faults: string[];
 }
 
@@ -44,6 +46,12 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
   const places = [...(config?.inputs ?? []), ...(config?.outputs ?? [])].map((entry) =>
     resolve(root, entry.replace(/[^/]*[*?[{(!].*$/s, "")),
   );
+  /** The folders in which an output is made or removed. */
+  const made = (config?.outputs ?? []).map((entry) => {
+    const literal = entry.replace(/[^/]*[*?[{(!].*$/s, "");
+    const place = resolve(root, literal);
+    return (path: string) => (literal === entry ? path === dirname(place) : within(place, path));
+  });
   const covers = (list: string[], path: string) => list.some((entry) => within(entry, path));
 
   const read: string[] = [];
@@ -91,7 +99,18 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
       const stat = lstatSync(path, { throwIfNoEntry: false });
       return stat && !stat.isDirectory() && stat.ctimeMs >= since && !covers(outputs, path);
     });
-    return late === undefined ? null : show(late);
+    if (late !== undefined) return show(late);
+    // A file that came and went leaves its mark on the folder. Where outputs come and go, that says nothing.
+    const folders = new Set([root, ...[...known, ...read].map((path) => dirname(path))]);
+    const changed = [...folders].find((path) => {
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      return stat && stat.ctimeMs >= since && !covers(outputs, path) && !made.some((output) => output(path));
+    });
+    return changed === undefined ? null : `the folder ${show(changed) || "."}`;
   };
-  return { inputs: content.digest("hex"), secrets: secrets.digest("hex"), modules, has, touched, faults };
+  const holds = (path: string) => {
+    const place = resolve(root, path);
+    return [...checkout.files.keys()].some((file) => within(place, join(checkout.root, file))) || covers(inputs, place);
+  };
+  return { inputs: content.digest("hex"), secrets: secrets.digest("hex"), modules, has, touched, holds, faults };
 }

@@ -94,9 +94,14 @@ export function inputsOf(command: Command, project: Project): Inputs {
     ...[...checkout.faults, ...ignored.faults, ...packages.faults],
     ...facts.flatMap(({ fault }) => fault ?? []),
     ...listed.filter(({ paths }) => paths.length === 0).map(({ entry }) => `noReuse ${entry} matches nothing`),
+    ...(config?.tiers?.large?.files ?? [])
+      // A pattern may wait for its first file; a plain path that names none is a slip.
+      .filter((entry) => !/[*?[{(!]/.test(entry) && !ignored.holds(entry))
+      .map((entry) => `tiers.large.files ${entry} matches nothing`),
     ...(command.env.NODE_PATH ? ["NODE_PATH leads to modules still-green does not know"] : []),
   ];
-  const noReuse = listed.flatMap(({ paths }) => paths);
+  // A disk that takes any letter case finds an entry that the names of the files would not match.
+  const noReuse = listed.flatMap(({ paths }) => paths.flatMap((path) => [path, realpathSync.native(path)]));
   const { has, touched } = ignored;
   return { root: checkout.root, hash, parts, faults, has, touched, noReuse };
 }
