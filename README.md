@@ -24,6 +24,7 @@ The command gets its arguments, folder, stdin, stdout and stderr directly.
 Its exit code is the answer, and when a signal ends it, the same signal ends still-green.
 still-green passes SIGTERM, SIGHUP and SIGINT on and waits for the command.
 Ctrl-C in a terminal reaches the command from the terminal, so still-green does not send it again.
+A SIGINT that another program sends to still-green alone, while it runs in the foreground of a terminal, looks the same and is not passed on.
 If the record cannot be written, still-green says so on stderr, and the answer stays the command's.
 
 There is one exception.
@@ -78,7 +79,7 @@ It does hold the names of failed tests.
 | `node --test`, Node 22 or newer | Result, time and number of tests per file, and the failed tests |
 | Any other command | Exit code and time |
 
-`node --test` is recorded by its exit code only when it runs with `--permission` or a Node config file.
+When `node --test` runs with `--permission` or a Node config file, still-green records only its exit code and time.
 A run with `--watch` leaves no record.
 
 ## Configuration

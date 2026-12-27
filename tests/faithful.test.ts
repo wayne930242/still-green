@@ -133,7 +133,7 @@ for (const [name, options] of Object.entries({
     ...["--test-reporter=./reporter.mjs", "--test-reporter-destination=stderr"],
   ],
   "with coverage": ["--experimental-test-coverage"],
-  "under Node's permissions": ["--permission", "--allow-fs-read=./", "--allow-child-process"],
+  "under Node's permissions": ["--no-warnings", "--permission", "--allow-fs-read=./", "--allow-child-process"],
   "reporters Node refuses": ["--test-reporter=spec", "--test-reporter=dot"],
 })) {
   test(`the output stays the same: ${name}`, (t) => {
