@@ -205,6 +205,20 @@ test("a red that cannot be marked is said, and its key is not reused", (t) => {
   runs(w, /failed .* on the same inputs/);
 });
 
+test("a broken record stops neither a run nor the mark of a red one", (t) => {
+  const w = repo(t, files);
+  passes(w);
+  for (const [file, text] of Object.entries(w.bytes(folder(w, "runs")))) {
+    const { failed: _, ...broken } = JSON.parse(Buffer.from(text, "base64").toString()) as RunRecord;
+    writeFileSync(file, JSON.stringify(broken));
+  }
+  red(w, true);
+  runs(w, /the records cannot be read/, command, 1);
+  assert.equal(Object.keys(w.bytes(folder(w, "red"))).length, 1);
+  rmSync(join(w.cwd, ".git"), { recursive: true, force: true });
+  runs(w, /the red run cannot be marked, since its inputs cannot be told/, command, 1);
+});
+
 test("a mark outlives the records it speaks against", (t) => {
   const w = repo(t, files);
   red(w, true);

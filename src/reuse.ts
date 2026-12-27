@@ -98,7 +98,12 @@ export function decide(subject: Subject, fresh: string | null): { question: Ques
     return run(subject.project.config ? "small.reuse is false" : "no still-green.json, so nothing is reused");
   if (fresh !== null) return run(`fresh: ${fresh}`);
   const { hash } = whatOf({ ...subject, cwd: subject.command.cwd, tier: subject.tier?.tier ?? null });
-  return { question, answer: answer(question, subject.folder, hash) };
+  try {
+    return { question, answer: answer(question, subject.folder, hash) };
+  } catch (error) {
+    // The question stays: a red has to be marked however broken the store is.
+    return run(`the records cannot be read: ${(error as Error).message}`);
+  }
 }
 
 /** Decides from the store alone. Any doubt means run. */
@@ -163,8 +168,9 @@ export function settle(
   try {
     if (inputs !== null || red) after = inputsOf(command, project);
   } catch {}
-  for (const hash of new Set([inputs?.hash, after?.hash])) {
-    if (hash === undefined) continue;
+  const hashes = [inputs?.hash, after?.hash].filter((hash) => hash !== undefined);
+  if (red && hashes.length === 0) say("the red run cannot be marked, since its inputs cannot be told");
+  for (const hash of new Set(hashes)) {
     try {
       if (red) markRed(folder, hash, { id: run.id, at: run.at.toISOString() });
       else renewMark(folder, hash);
