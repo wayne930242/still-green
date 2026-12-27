@@ -289,9 +289,9 @@ test("a command still-green does not know is not reused", (t) => {
 });
 
 test("a test that reaches another machine is named and not reused", (t) => {
-  const reach = (where: string) => `import net from "node:net"; import test from "node:test";
+  const reach = (where: string, how = "net.connect") => `import net from "node:net"; import test from "node:test";
     test("reach", () => new Promise((done) => {
-      const socket = net.connect(${where});
+      const socket = ${how}(${where});
       socket.on("error", done).on("connect", () => { socket.end(); done(); });
       setTimeout(() => { socket.destroy(); done(); }, 200);
     }));`;
@@ -300,6 +300,8 @@ test("a test that reaches another machine is named and not reused", (t) => {
   for (const [text, far] of [
     [reach(`{ host: "192.0.2.1", port: 9 }`), true],
     [reach(`9, "192.0.2.1"`), true],
+    [reach(`9, "192.0.2.1"`, "new net.Socket().connect"), true],
+    [reach(`9, "127.0.0.1"`, "new net.Socket().connect"), false],
     [fetching, true],
     [
       `import http from "node:http"; import test from "node:test";
