@@ -345,6 +345,8 @@ function submodule(w: Repo) {
   w.gitIn(source, "add", "a.js");
   w.gitIn(source, "commit", "-qm", "x");
   w.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "sub");
+  // Git for Windows starts every repository with false, which is a fault of its own.
+  w.gitIn(join(w.cwd, "sub"), "config", "core.filemode", "true");
   w.commit();
   assert.deepEqual(look(w).faults, [], "a clean submodule is fine");
 }
