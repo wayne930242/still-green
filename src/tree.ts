@@ -28,6 +28,8 @@ export interface Checkout {
   tree: string;
   /** Tracked and untracked files, by their path from the root. */
   files: Map<string, Entry>;
+  /** The files on disk that `git ls-files` does not list, and those it lists that are gone. */
+  untracked: string[];
   /** A file differs from the index. */
   dirty: boolean;
   /** Ignored files, and ignored folders as a whole. */
@@ -94,6 +96,7 @@ function read(folder: string, env: NodeJS.ProcessEnv, index: string, isRoot = fa
     faults.push("core.filemode is false, so git does not look at file modes");
 
   const changed = new Set<string>();
+  const untracked: string[] = [];
   const ignored: string[] = [];
   const asked = ["--untracked-files=all", "--ignored=matching", "--ignore-submodules=none", "--no-renames"];
   for (const line of zeros(git(["status", "--porcelain=v2", "-z", ...asked]))) {
@@ -101,11 +104,12 @@ function read(folder: string, env: NodeJS.ProcessEnv, index: string, isRoot = fa
     if (line.startsWith("! ")) ignored.push(path);
     else if (line.startsWith("? ") && path.endsWith("/"))
       faults.push(`${path.slice(0, -1)} is a git repository of its own`);
-    else if (line.startsWith("? ")) changed.add(path);
+    else if (line.startsWith("? ")) untracked.push(path);
     // `1 XY sub mode mode mode oid oid path`, where Y is the change against the index.
     else if (line.startsWith("1 ") && line[3] !== ".") changed.add(line.split(" ").slice(8).join(" "));
   }
 
+  for (const path of untracked) changed.add(path);
   const blob = (bytes: Buffer) => objectId("blob", bytes, commit.length);
   for (const path of changed) {
     if (files.get(path)?.mode === submodule) continue;
@@ -114,7 +118,7 @@ function read(folder: string, env: NodeJS.ProcessEnv, index: string, isRoot = fa
       files.set(path, { mode: link, oid: blob(readlinkSync(join(root, path), { encoding: "buffer" })) });
     else if (stat?.isFile())
       files.set(path, { mode: stat.mode & 0o100 ? "100755" : "100644", oid: blob(readFileSync(join(root, path))) });
-    else files.delete(path);
+    else if (files.delete(path)) untracked.push(path);
   }
 
   for (const [path, { mode, oid }] of files) {
@@ -129,7 +133,7 @@ function read(folder: string, env: NodeJS.ProcessEnv, index: string, isRoot = fa
   if (locked.length > 0) faults.push(`git does not see that its owner may not read or write ${some(locked)}`);
 
   const tree = treeId(files, commit.length);
-  return { root, commit, tree, files, dirty: changed.size > 0, ignored, faults };
+  return { root, commit, tree, files, untracked: untracked.sort(), dirty: changed.size > 0, ignored, faults };
 }
 
 /** A submodule whose files are those of the commit the outer checkout names. */

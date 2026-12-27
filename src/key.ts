@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { arch, platform, release } from "node:os";
-import { basename } from "node:path";
+import { basename, relative, sep } from "node:path";
 import type { Command } from "./child.ts";
 import type { Project } from "./config.ts";
 import { environment } from "./env.ts";
@@ -18,9 +18,13 @@ export interface Parts {
   runtime: string;
   os: string;
   tool: string;
+  /** The project's folder in the checkout. */
+  folder: string;
   tree: string;
   /** null when the config says that no test reads it. */
   commit: string | null;
+  /** A test may ask git which files it tracks. */
+  untracked: string;
   config: string;
   packages: string;
   inputs: string;
@@ -60,18 +64,32 @@ export function inputsOf(command: Command, project: Project): Inputs {
   const machine = [platform(), arch(), release(), process.getuid?.(), process.umask()];
   const commit = config?.git === "tree" ? null : checkout.commit;
   const tool = version();
+  // Two packages of one checkout may share all the rest.
+  const folder = relative(checkout.root, realpathSync.native(project.root)).split(sep).join("/") || ".";
   const listed = matching(project.root, config?.noReuse);
 
   const hash = digest([
-    ...[tool, checkout.tree, commit, config, packages.digest, ignored.inputs, ignored.secrets],
+    ...[
+      tool,
+      folder,
+      checkout.tree,
+      checkout.untracked,
+      commit,
+      config,
+      packages.digest,
+      ignored.inputs,
+      ignored.secrets,
+    ],
     ...[facts, env, versions, cpu, timeZone, locale, machine],
   ]);
   const parts = {
     runtime: `node ${versions.node}`,
     os: `${platform()} ${arch()} ${release()}`,
     tool,
+    folder,
     tree: checkout.tree,
     commit,
+    untracked: short(checkout.untracked),
     config: short(config),
     packages: short(packages.digest),
     inputs: short(ignored.inputs),

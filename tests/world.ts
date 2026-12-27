@@ -24,6 +24,12 @@ export interface Result {
   err: string;
 }
 
+interface How {
+  env?: NodeJS.ProcessEnv;
+  input?: string;
+  cwd?: string;
+}
+
 /** Test files, each with one way to end. */
 export const suite = {
   "pass.test.mjs": `import test, { describe, it } from "node:test";
@@ -55,10 +61,10 @@ export function world(t: TestContext, files: Record<string, string> = {}) {
   };
   for (const [name, text] of Object.entries(files)) write(name, text);
 
-  const bare = (argv: string[], more: { env?: NodeJS.ProcessEnv; input?: string } = {}): Result => {
+  const bare = (argv: string[], more: How = {}): Result => {
     const [program = "", ...args] = argv;
     const { status, signal, stdout, stderr, error } = spawnSync(program, args, {
-      cwd,
+      cwd: more.cwd ?? cwd,
       env: { ...env, ...more.env },
       input: more.input ?? "",
       encoding: "utf8",
@@ -75,8 +81,7 @@ export function world(t: TestContext, files: Record<string, string> = {}) {
     /** Runs a command as it is. */
     bare,
     /** Runs still-green with these words. */
-    wrapped: (words: string[], more: { env?: NodeJS.ProcessEnv; input?: string } = {}) =>
-      bare([process.execPath, cli, ...words], more),
+    wrapped: (words: string[], more: How = {}) => bare([process.execPath, cli, ...words], more),
     records: () => recordFiles(store).map((file) => JSON.parse(readFileSync(file, "utf8")) as RunRecord),
     /** The only record there is. */
     record(): RunRecord {

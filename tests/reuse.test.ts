@@ -13,7 +13,7 @@ const files = { "a.test.mjs": counted };
 type Repo = ReturnType<typeof repo>;
 
 /** Runs the command and says whether the test ran, with the answer. */
-function go(w: Repo, words: string[] = command, more: { env?: NodeJS.ProcessEnv } = {}) {
+function go(w: Repo, words: string[] = command, more: { env?: NodeJS.ProcessEnv; cwd?: string } = {}) {
   const before = w.ran();
   const { code, err, out } = w.wrapped(words, more);
   return { code, err, out, ran: w.ran() - before };
@@ -61,13 +61,54 @@ for (const git of ["tree", "commit"]) {
   test(`a dirty run, then a commit of the same content, with "git": "${git}"`, (t) => {
     const w = repo(t, files, { config: { git } });
     w.write("a.test.mjs", `${counted}\n// changed`);
-    w.write("new.txt", "new");
     passes(w);
     w.commit();
     if (git === "tree") reused(w);
     else runs(w, /since the last run: commit/);
   });
 }
+
+for (const git of ["tree", "commit"]) {
+  test(`a file git begins or ceases to track counts, with "git": "${git}"`, (t) => {
+    const w = repo(t, { ...files, "old.txt": "old" }, { config: { git } });
+    w.write("new.txt", "new");
+    rmSync(join(w.cwd, "old.txt"));
+    passes(w);
+    reused(w);
+    // A test that asks `git ls-files` now sees another list, though every file is as it was.
+    w.git("add", "new.txt");
+    runs(w, /since the last run: untracked changed/);
+    w.git("rm", "-q", "--cached", "old.txt");
+    runs(w, /since the last run: untracked changed/);
+    w.commit();
+    if (git === "tree") reused(w);
+    else runs(w, /since the last run: commit/);
+  });
+}
+
+test("a package answers for itself alone, whatever its neighbour has in common with it", (t) => {
+  const config = `{ "v": 1, "project": "mono", "git": "tree" }`;
+  const names = ["a", "b"].flatMap((name) => [
+    [`${name}/still-green.json`, config],
+    [`${name}/a.test.mjs`, counted],
+  ]);
+  const w = repo(t, Object.fromEntries(names), { config: null });
+  const [a, b] = [{ cwd: join(w.cwd, "a") }, { cwd: join(w.cwd, "b") }];
+  const only = ["--reuse-only", ...command];
+  assert.equal(go(w, command, a).ran, 1);
+  assert.deepEqual([go(w, only, a).code, go(w, only, b).code], [0, 75]);
+  red(w, true);
+  const first = go(w, command, b);
+  assert.deepEqual([first.code, first.ran], [1, 1]);
+  assert.match(first.err, /since the last run: folder changed/);
+  red(w, false);
+  // The red one is marked, and only for itself.
+  reused(w, command, a);
+  const second = go(w, command, b);
+  assert.deepEqual([second.code, second.ran], [0, 1]);
+  assert.match(second.err, /failed .* on the same inputs/);
+  assert.deepEqual([go(w, only, a).code, go(w, only, b).code], [0, 75]);
+});
 
 test("a second worktree reuses, another shard, folder, name or variable does not", (t) => {
   const w = repo(t, { ...files, "sub/a.test.mjs": counted });
@@ -261,7 +302,7 @@ test("a run that proves too little is not reused", (t) => {
         "b.test.mjs": `${suite["pass.test.mjs"]} import { writeFileSync } from "node:fs"; writeFileSync("made.txt", "");`,
       },
       [],
-      /tree changed during the run/,
+      /tree, untracked changed during the run/,
     ],
     ["a file the project names", {}, [], /a\.test\.mjs is in noReuse/, { noReuse: ["./a.*"] }],
     ["a module from outside", {}, ["--import", "../temp/setup.mjs"], /--import leads out of the checkout/],
@@ -350,8 +391,8 @@ test("the newest run on the same inputs decides, also when it proved too little"
   ]);
   assert.equal(slow.code, 0);
   rmSync(join(w.cwd, "late.txt"));
-  assert.match(last(w).why ?? "", /tree changed during the run/);
-  runs(w, /the last run on the same inputs is not reusable: tree changed/);
+  assert.match(last(w).why ?? "", /tree, untracked changed during the run/);
+  runs(w, /the last run on the same inputs is not reusable: tree, untracked changed/);
   reused(w);
 });
 

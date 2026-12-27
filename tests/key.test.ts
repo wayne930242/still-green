@@ -61,10 +61,13 @@ for (const format of ["sha1", "sha256"]) {
       symlinkSync("../a.txt", join(w.cwd, "b", "link"));
     }
     const dirty = clean(w);
+    w.git("add", "-A");
+    const staged = clean(w);
     w.commit();
-    const committed = clean(w);
     assert.equal(dirty.parts.tree, w.git("rev-parse", "HEAD^{tree}"));
-    assert.equal(dirty.hash, committed.hash);
+    assert.equal(staged.hash, clean(w).hash);
+    // Only what git lists differed.
+    assert.deepEqual({ ...dirty.parts, untracked: "" }, { ...staged.parts, untracked: "" });
   });
 }
 
