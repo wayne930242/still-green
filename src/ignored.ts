@@ -13,6 +13,8 @@ export interface Ignored {
   /** The `node_modules` folders. */
   modules: string[];
   has: (file: string) => boolean;
+  /** A file of git's, an input or a `.env` file that was written at that time or later, or null. */
+  touched: (since: number) => string | null;
   faults: string[];
 }
 
@@ -44,9 +46,11 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
   );
   const covers = (list: string[], path: string) => list.some((entry) => within(entry, path));
 
+  const read: string[] = [];
   const add = (hash: Hash, path: string): void => {
     const stat = lstatSync(path);
     const name = relative(root, path).split(sep).join("/");
+    if (!stat.isDirectory()) read.push(path);
     if (stat.isSymbolicLink()) {
       if (leaves(checkout.root, path)) faults.push(`link ${show(path)} leaves the checkout`);
       hash.update(JSON.stringify([name, "link", readlinkSync(path)]));
@@ -69,16 +73,25 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
   };
   for (const path of checkout.ignored) visit(join(checkout.root, path));
 
-  const read = createHash("sha256");
+  const content = createHash("sha256");
   for (const path of inputs) {
     // An input may lie outside when the config says so, but not behind a link.
     if (within(checkout.root, path) && leaves(checkout.root, path))
       faults.push(`link ${show(path)} leaves the checkout`);
-    else add(read, path);
+    else add(content, path);
   }
   const has = (file: string) => {
     const path = join(root, relative(named, file));
     return checkout.files.has(show(path)) || covers(inputs, path);
   };
-  return { inputs: read.digest("hex"), secrets: secrets.digest("hex"), modules, has, faults };
+  const touched = (since: number) => {
+    const known = [...checkout.files.keys(), ...checkout.inner].map((path) => join(checkout.root, path));
+    // No program can set the time of a file's last change, unlike that of its last writing.
+    const late = [...known, ...read].find((path) => {
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      return stat && !stat.isDirectory() && stat.ctimeMs >= since && !covers(outputs, path);
+    });
+    return late === undefined ? null : show(late);
+  };
+  return { inputs: content.digest("hex"), secrets: secrets.digest("hex"), modules, has, touched, faults };
 }

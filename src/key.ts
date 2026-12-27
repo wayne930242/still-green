@@ -44,7 +44,9 @@ export interface Inputs {
   faults: string[];
   /** Whether a file is among them. */
   has: (file: string) => boolean;
-  /** Files whose tests depend on more than these inputs, by the config. */
+  /** One of them that was written at that time or later, or null. */
+  touched: (since: number) => string | null;
+  /** Files, and folders of files, whose tests depend on more than these inputs, by the config. */
   noReuse: string[];
 }
 
@@ -69,18 +71,9 @@ export function inputsOf(command: Command, project: Project): Inputs {
   const listed = matching(project.root, config?.noReuse);
 
   const hash = digest([
-    ...[
-      tool,
-      folder,
-      checkout.tree,
-      checkout.untracked,
-      commit,
-      config,
-      packages.digest,
-      ignored.inputs,
-      ignored.secrets,
-    ],
-    ...[facts, env, versions, cpu, timeZone, locale, machine],
+    ...[tool, folder, checkout.tree, checkout.untracked, commit, config],
+    ...[packages.digest, ignored.inputs, ignored.secrets, facts, env],
+    ...[versions, cpu, timeZone, locale, machine],
   ]);
   const parts = {
     runtime: `node ${versions.node}`,
@@ -104,7 +97,8 @@ export function inputsOf(command: Command, project: Project): Inputs {
     ...(command.env.NODE_PATH ? ["NODE_PATH leads to modules still-green does not know"] : []),
   ];
   const noReuse = listed.flatMap(({ paths }) => paths);
-  return { root: checkout.root, hash, parts, faults, has: ignored.has, noReuse };
+  const { has, touched } = ignored;
+  return { root: checkout.root, hash, parts, faults, has, touched, noReuse };
 }
 
 /** The Node that will run the tests, which may be another one than ours. */

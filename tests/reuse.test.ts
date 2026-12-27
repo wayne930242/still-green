@@ -314,6 +314,16 @@ test("a run that proves too little is not reused", (t) => {
       /tests\/history\/b\.test\.mjs is in noReuse/,
       { noReuse: ["tests/history"] },
     ],
+    [
+      "a file that is put back before the end",
+      {
+        "v.txt": "bad",
+        "b.test.mjs": `${suite["pass.test.mjs"]} import { writeFileSync } from "node:fs";
+          writeFileSync("v.txt", "good"); writeFileSync("v.txt", "bad");`,
+      },
+      [],
+      /v\.txt was written during the run/,
+    ],
     ["a module from outside", {}, ["--import", "../temp/setup.mjs"], /--import leads out of the checkout/],
   ] as [string, Record<string, string>, string[], RegExp, object?][]) {
     const w = repo(t, { ...files, ...more }, { config });

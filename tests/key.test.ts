@@ -438,6 +438,37 @@ test("what a generator or a build left in node_modules counts", (t) => {
   assert.match(look(w).faults.join(), /link node_modules\/\.prisma\/out leaves the checkout/);
 });
 
+test("a file written since the run began is named, unless nobody reads it", async (t) => {
+  const files = { "a.txt": "1", ".gitignore": "dist\n.env\n" };
+  const w = repo(t, files, { config: { inputs: ["dist"], outputs: ["dist/made", "made.txt"] } });
+  const written = ["a.txt", "new.txt", "sub/a.js", "dist/in/a.js", ".env"];
+  w.write("dist/in/a.js", "1");
+  submodule(w);
+  for (const name of [...written, "dist/made/a.js", "made.txt"]) w.write(name, "1");
+  // The clock that stamps a file may lag some milliseconds behind ours.
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 50));
+  for (const name of [...written, null]) {
+    await wait();
+    const began = Date.now();
+    await wait();
+    for (const made of ["dist/made/a.js", "made.txt"]) w.write(made, "1");
+    if (name !== null) w.write(name, "1");
+    assert.equal(clean(w).touched(began), name);
+  }
+});
+
+test("a changed file whose name is not UTF-8 is a fault", { skip: process.platform !== "linux" }, (t) => {
+  const w = repo(t);
+  const name = Buffer.concat([Buffer.from(join(w.cwd, "odd-")), Buffer.from([0xff])]);
+  writeFileSync(name, "1");
+  assert.match(look(w).faults.join(), /odd-\ufffd cannot be read under the name git gives/);
+  w.commit();
+  writeFileSync(name, "2");
+  assert.match(look(w).faults.join(), /odd-\ufffd cannot be read under the name git gives/);
+  rmSync(name);
+  clean(w);
+});
+
 /** The variables of two pi sessions on one machine, by their real names. */
 const session = (n: string) =>
   Object.fromEntries(

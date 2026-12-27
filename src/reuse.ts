@@ -187,7 +187,7 @@ export function settle(
 function refusal(
   { faults, inputs }: Question,
   after: Inputs | null,
-  { verdict, report, project }: { verdict: Verdict; report: Report | null; project: Project },
+  { at, verdict, report, project }: { at: Date; verdict: Verdict; report: Report | null; project: Project },
 ): string | null {
   if (faults[0] !== undefined) return faults[0];
   if (verdict !== "green") return `it ended ${verdict}`;
@@ -206,6 +206,9 @@ function refusal(
   if (inputs === null || after === null) return "the inputs could not be read again after the run";
   if (after.faults[0] !== undefined) return after.faults[0];
   if (after.hash !== inputs.hash) return `${differences(inputs.parts, after.parts)} during the run`;
+  // An edit that was put back leaves the hash as it was, and yet a test may have read it.
+  const touched = after.touched(at.getTime());
+  if (touched !== null) return `${touched} was written during the run`;
   return null;
 }
 

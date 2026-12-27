@@ -30,6 +30,8 @@ export interface Checkout {
   files: Map<string, Entry>;
   /** The files on disk that `git ls-files` does not list, and those it lists that are gone. */
   untracked: string[];
+  /** Those of its submodules. */
+  inner: string[];
   /** A file differs from the index. */
   dirty: boolean;
   /** Ignored files, and ignored folders as a whole. */
@@ -97,6 +99,8 @@ function read(folder: string, env: NodeJS.ProcessEnv, index: string, isRoot = fa
 
   const changed = new Set<string>();
   const untracked: string[] = [];
+  const deleted = new Set<string>();
+  const inside: string[] = [];
   const ignored: string[] = [];
   const asked = ["--untracked-files=all", "--ignored=matching", "--ignore-submodules=none", "--no-renames"];
   for (const line of zeros(git(["status", "--porcelain=v2", "-z", ...asked]))) {
@@ -106,7 +110,11 @@ function read(folder: string, env: NodeJS.ProcessEnv, index: string, isRoot = fa
       faults.push(`${path.slice(0, -1)} is a git repository of its own`);
     else if (line.startsWith("? ")) untracked.push(path);
     // `1 XY sub mode mode mode oid oid path`, where Y is the change against the index.
-    else if (line.startsWith("1 ") && line[3] !== ".") changed.add(line.split(" ").slice(8).join(" "));
+    else if (line.startsWith("1 ") && line[3] !== ".") {
+      const name = line.split(" ").slice(8).join(" ");
+      changed.add(name);
+      if (line[3] === "D") deleted.add(name);
+    }
   }
 
   for (const path of untracked) changed.add(path);
@@ -118,7 +126,11 @@ function read(folder: string, env: NodeJS.ProcessEnv, index: string, isRoot = fa
       files.set(path, { mode: link, oid: blob(readlinkSync(join(root, path), { encoding: "buffer" })) });
     else if (stat?.isFile())
       files.set(path, { mode: stat.mode & 0o100 ? "100755" : "100644", oid: blob(readFileSync(join(root, path))) });
-    else if (files.delete(path)) untracked.push(path);
+    else {
+      // Such as a name that is not UTF-8, which we cannot spell.
+      if (!deleted.has(path)) faults.push(`${path} cannot be read under the name git gives`);
+      if (files.delete(path)) untracked.push(path);
+    }
   }
 
   for (const [path, { mode, oid }] of files) {
@@ -126,14 +138,18 @@ function read(folder: string, env: NodeJS.ProcessEnv, index: string, isRoot = fa
     if (mode !== submodule) continue;
     const inner = changed.has(path) ? null : cleanSubmodule(join(root, path), env, oid);
     if (inner === null) faults.push(`submodule ${path} is not clean`);
-    else ignored.push(...inner.ignored.map((name) => `${path}/${name}`));
+    else {
+      ignored.push(...inner.ignored.map((name) => `${path}/${name}`));
+      inside.push(...[...inner.files.keys(), ...inner.inner].map((name) => `${path}/${name}`));
+    }
   }
   const { converted, locked } = compare(root, git, files, new Set([...changed, ...unseen]));
   if (converted.length > 0) faults.push(`git converts ${some(converted)}, so its tree is not what lies on disk`);
   if (locked.length > 0) faults.push(`git does not see that its owner may not read or write ${some(locked)}`);
 
   const tree = treeId(files, commit.length);
-  return { root, commit, tree, files, untracked: untracked.sort(), dirty: changed.size > 0, ignored, faults };
+  const dirty = changed.size > 0;
+  return { root, commit, tree, files, untracked: untracked.sort(), inner: inside, dirty, ignored, faults };
 }
 
 /** A submodule whose files are those of the commit the outer checkout names. */
