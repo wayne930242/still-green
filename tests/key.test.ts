@@ -77,27 +77,31 @@ test("the commit counts unless the project says that its tests read files only",
   assert.equal(clean(other).hash, before);
 });
 
-test("an edit of the same size in the second of the commit is seen", (t) => {
+test("an edit of the same size in the second of the commit is seen", async (t) => {
   const w = repo(t);
-  for (let i = 0; i < 5; i++) {
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const seen: boolean[] = [];
+  for (let i = 0; i < 3; i++) {
+    // Some gits compare whole seconds only, so all of this has to happen within one, and the look in another.
+    await wait(1010 - (Date.now() % 1000));
     w.write("racy.js", `ok(${i})\n`);
     w.commit();
-    const before = clean(w).hash;
     w.write("racy.js", `no(${i})\n`);
-    // The index was written after this time, as on a disk that keeps whole seconds.
-    const { mtime } = statSync(join(w.cwd, ".git", "index"));
-    utimesSync(join(w.cwd, "racy.js"), mtime, mtime);
-    assert.notEqual(clean(w).hash, before);
+    await wait(1010 - (Date.now() % 1000));
+    seen.push(clean(w).parts.tree !== w.git("rev-parse", "HEAD^{tree}"));
   }
+  assert.deepEqual(seen, [true, true, true]);
 });
 
-test("an edit that keeps size and time is seen, however little the user lets git look", { skip: !posix }, (t) => {
+test("an edit that keeps size and time is seen, however little the user lets git look", { skip: !posix }, async (t) => {
   const w = repo(t, { "a.txt": "1" });
   const old = new Date("2020-01-01");
   utimesSync(join(w.cwd, "a.txt"), old, old);
   for (const setting of ["core.trustctime=false", "core.checkStat=minimal", "core.untrackedCache=true"])
     w.git("config", ...setting.split("="));
-  w.git("status");
+  w.git("update-index", "--refresh");
+  // What gives the edit away is the time of its last change, of which some gits compare whole seconds only.
+  await new Promise((resolve) => setTimeout(resolve, 1010));
   changes(w, "content", () => {
     w.write("a.txt", "2");
     utimesSync(join(w.cwd, "a.txt"), old, old);

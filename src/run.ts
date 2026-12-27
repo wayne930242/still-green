@@ -23,8 +23,9 @@ export interface Options {
 }
 
 /**
- * Runs the command and records it, or answers 0 when it passed before on the same inputs. The exit code is the command's own, with one exception, and only towards red:
- * 126 when it ended 0 although nothing matched the files or names the caller typed.
+ * Runs the command and records it, or answers 0 when it passed before on the same inputs.
+ * The exit code is the command's own, with one exception, and only towards red: 126 when it ended 0 although nothing
+ * matched the files or names the caller typed.
  * Whatever goes wrong with the bookkeeping is said on stderr and changes nothing else.
  */
 export async function run(command: Command, options: Options, adapters: Adapter[]): Promise<Ended> {

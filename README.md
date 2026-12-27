@@ -2,6 +2,7 @@
 
 One command in front of every test run: `still-green <the test command you use today>`.
 It runs that command unchanged and keeps one record of the run.
+In a project that has a `still-green.json`, it does not run again what already passed on the same inputs.
 
 ```sh
 npm install --save-dev still-green
@@ -35,7 +36,8 @@ A run in which every test is skipped, a file of plain assertions and an empty sh
 ## Commands
 
 ```text
-still-green [--allow-empty] [--] <test command>
+still-green [--allow-empty] [--fresh "<why>"] [--reuse-only] [--] <test command>
+still-green why <test command>
 still-green --help
 still-green --version
 ```
@@ -50,6 +52,43 @@ A command that is not found ends 127.
 
 still-green sets `STILL_GREEN_RUN` for the command.
 A still-green inside that run only runs its own command and leaves no record.
+
+## Reuse
+
+With a [`still-green.json`](#configuration), a command that passed in the last 24 hours ends 0 at once while its inputs are the same:
+
+```text
+still-green: not run: passed 14 min ago on the same inputs (run 7f3a9c11, 3 files, 41 tests, 12 s). Again: --fresh "<why>"
+```
+
+The inputs are the command, the files of the checkout as they lie on disk, the commit, installed packages, `.env*` files, the environment, the versions of Node, the system and still-green, the time zone, and what the configuration adds.
+Another worktree on the same machine has the same inputs when all of these are equal.
+
+| Command | Effect |
+|---|---|
+| `still-green why <test command>` | Says whether the command would run, and every reason. It starts no test and writes nothing. |
+| `--fresh "<why>"` | Runs although a pass holds, and records the reason. |
+| `--reuse-only` | Ends 0 when a pass holds, else 75. It never starts a test. |
+
+In doubt the command runs. That is so when
+
+- something failed on the same inputs before, in this command or another one, even if it passed since;
+- a file that git ignores is not declared, a link leaves the checkout, or git cannot vouch for the files (a submodule that is not clean, a nested repository, a filter, converted line ends, `core.filemode=false`);
+- a test file ran no test, or connected to another machine;
+- a file changed during the run;
+- the run asks for more than an answer, such as coverage or a report for a machine;
+- still-green knows only the exit code of the runner.
+
+To see connections, still-green loads [`preload/connect.cjs`](preload/connect.cjs) into each test process of a project that reuses.
+It only watches.
+
+still-green cannot see everything a test depends on. These stay open:
+
+- files outside the checkout that a test opens by itself, and programs it finds on `PATH`: name their versions as `facts`;
+- a wrong line in `outputs`, and packages edited by hand in `node_modules`;
+- state an earlier test left behind, empty folders, and services on the same machine;
+- connections made by a program that a test starts;
+- a failure seen only on another machine.
 
 ## Records
 
@@ -72,7 +111,8 @@ Records are kept for 30 days and up to 200 MB per project.
 
 [`src/record.ts`](src/record.ts) describes every field.
 A record never holds output, error messages, environment values, or the value of an option still-green does not know.
-It does hold the names of failed tests.
+It does hold the names of failed tests, and the names of environment variables with four digits of a hash each.
+A failure also leaves a mark on its inputs in `red/`, which stays longer than the records.
 
 | Runner | What is recorded |
 |---|---|
@@ -84,18 +124,36 @@ A run with `--watch` leaves no record.
 
 ## Configuration
 
-`still-green.json` is optional.
+`still-green.json` is optional; without it nothing is reused.
 The nearest one from the working folder up to the git root counts, and paths in a record are relative to its folder.
 
 ```json
 {
   "v": 1,
-  "project": "my-app"
+  "project": "my-app",
+  "git": "tree",
+  "inputs": ["dist/gui"],
+  "outputs": ["dist/server", "coverage"],
+  "noReuse": ["tests/history.test.ts"],
+  "facts": [["git", "--version"]],
+  "small": { "reuse": "24h" }
 }
 ```
 
 `project` names the folder of the records; without it, the name in `package.json` does, or else the folder's name.
-[`src/config.ts`](src/config.ts) lists every key the file may have; this version uses `project` only.
+
+| Key | Meaning |
+|---|---|
+| `git` | `"commit"` (default): another commit is another input. `"tree"`: only the files count, so tests on uncommitted files still hold after the commit. Choose it when no test reads the commit or the history. |
+| `inputs` | Files git ignores and tests read, such as a build. They count. |
+| `outputs` | Files git ignores and no test reads. |
+| `noReuse` | Test files that depend on more than the inputs, such as the history or another checkout. A run with one of them is never reused. |
+| `facts` | Commands whose output counts. |
+| `ignoreEnv` | Variables that do not count. still-green already leaves out those that tell only the terminal, the session or the number of workers. |
+| `small.reuse` | How long a pass holds: `"24h"` unless you say otherwise. `false` turns reuse off. |
+
+Paths and globs are relative to the file's folder.
+[`src/config.ts`](src/config.ts) lists every key the file may have. `small.network` does not refuse connections yet.
 With an unknown key or a wrong value still-green names the mistake, runs the command and records nothing.
 
 ## Development
