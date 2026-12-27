@@ -366,7 +366,18 @@ test("a test that reaches another machine is named and not reused", (t) => {
     }));`;
   const fetching = `import test from "node:test";
     test("fetch", () => fetch("http://192.0.2.1:8080/", { signal: AbortSignal.timeout(200) }).catch(() => {}));`;
+  const sending = (how: string) => `import dgram from "node:dgram"; import test from "node:test";
+    test("send", () => new Promise((done) => {
+      const socket = dgram.createSocket("udp4").on("error", () => {});
+      const end = () => { socket.close(); done(); };
+      ${how};
+    }));`;
   for (const [text, far] of [
+    [sending(`socket.send("x", 9, "192.0.2.1", end)`), true],
+    [sending(`socket.send("abc", 1, 1, 9, "192.0.2.1", end)`), true],
+    [sending(`socket.connect(9, "192.0.2.1", end)`), true],
+    [sending(`socket.send("192.0.2.1", 9, "127.0.0.1", end)`), false],
+    [sending(`socket.send("x", 9, end)`), false],
     [reach(`{ host: "192.0.2.1", port: 9 }`), true],
     [reach(`9, "192.0.2.1"`), true],
     [reach(`9, "192.0.2.1"`, "new net.Socket().connect"), true],
