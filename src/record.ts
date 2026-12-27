@@ -6,6 +6,7 @@ import type { Ended } from "./child.ts";
 import type { Project } from "./config.ts";
 import type { Report } from "./events.ts";
 import type { Parts } from "./key.ts";
+import { tierOf } from "./tiers.ts";
 
 /**
  * - `green`: ended 0, reported to the end, and a test ran.
@@ -57,6 +58,8 @@ export interface RunRecord {
   /** null when only the exit code is known. `failed` counts tests, and files that failed by themselves. */
   counts: { files: number; tests: number; failed: number; skipped: number } | null;
   files: FileRow[];
+  /** Those of `files` that are in the large tier. */
+  large?: string[];
   /** File and test name, at most 50. An empty name means the file itself. */
   failed: [path: string, name: string][];
 }
@@ -68,6 +71,8 @@ export interface Run {
   project: Project;
   cwd: string;
   plan: Plan;
+  /** What `--tier` narrowed the run to. */
+  tier: string | null;
   at: Date;
   ms: number;
   load: [number, number];
@@ -93,8 +98,13 @@ export function verdictOf({ code, stopped }: Ended, report: Report | null): Verd
 export const pathIn = ({ root }: Project, file: string) => relative(root, file).split(sep).join("/") || ".";
 
 /** The command as a record shows it. */
-export function whatOf({ project, plan, cwd }: Pick<Run, "project" | "plan" | "cwd">): RunRecord["what"] {
-  const what = { runner: plan.runner, cwd: pathIn(project, cwd), shard: plan.shard, tier: null };
+export function whatOf({
+  project,
+  plan,
+  cwd,
+  tier,
+}: Pick<Run, "project" | "plan" | "cwd" | "tier">): RunRecord["what"] {
+  const what = { runner: plan.runner, cwd: pathIn(project, cwd), shard: plan.shard, tier };
   return {
     hash: digest(JSON.stringify([what, plan.args.map(blurred), plan.select.map(blurred)])),
     ...what,
@@ -134,6 +144,7 @@ export function buildRecord(run: Run): RunRecord {
     },
     counts: report && { files: files.length, tests: sum(3), failed: report.failed.length, skipped: sum(4) },
     files,
+    large: files.map(([file]) => file).filter((file) => tierOf(file, project.config) === "large"),
     failed: (report?.failed ?? []).slice(0, 50).map(({ file, name }) => [path(file), name]),
   };
 }

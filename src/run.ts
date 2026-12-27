@@ -8,8 +8,10 @@ import { type Command, type Ended, runChild } from "./child.ts";
 import { findProject } from "./config.ts";
 import { eventsVariable, type Report, readReport } from "./events.ts";
 import { buildRecord, currentLoad, verdictOf } from "./record.ts";
+import { slowFiles } from "./report.ts";
 import { decide, type Subject, settle } from "./reuse.ts";
 import { newRunId, projectFolder, prune, writeRecord } from "./store.ts";
+import type { Choice } from "./tiers.ts";
 import { say, version } from "./tool.ts";
 
 /** Set for everything a run starts, so that a test run inside a test run just runs. */
@@ -20,6 +22,8 @@ export interface Options {
   allowEmpty: boolean;
   /** Why to run although a pass may hold. */
   fresh: string | null;
+  /** What `--tier` chose; null without it. */
+  tier: Choice | null;
 }
 
 /**
@@ -29,8 +33,9 @@ export interface Options {
  * Whatever goes wrong with the bookkeeping is said on stderr and changes nothing else.
  */
 export async function run(command: Command, options: Options, adapters: Adapter[]): Promise<Ended> {
-  const job = attempt("this run is not recorded", () => prepare(command, adapters));
-  if (!job) return runChild(command);
+  const narrow = options.tier?.narrow ?? ((argv: string[]) => argv);
+  const job = attempt("this run is not recorded", () => prepare(command, options.tier, adapters));
+  if (!job) return runChild({ ...command, argv: narrow(command.argv) });
 
   const { id, plan, folder, scratch } = job;
   const clear = () => attempt(`${scratch} stays`, () => rmSync(scratch, { recursive: true, force: true }));
@@ -47,7 +52,8 @@ export async function run(command: Command, options: Options, adapters: Adapter[
   const env = { ...command.env, [runVariable]: id, [eventsVariable]: events };
   const load = currentLoad();
   const began = performance.now();
-  const ended = await runChild({ ...command, argv: question?.key ? watched(plan.argv) : plan.argv, env }, () => {
+  const argv = narrow(question?.key ? watched(plan.argv) : plan.argv);
+  const ended = await runChild({ ...command, argv, env }, () => {
     try {
       prune(folder);
     } catch {
@@ -74,8 +80,12 @@ export async function run(command: Command, options: Options, adapters: Adapter[
     const worth = question
       ? settle(job, question, { ...job, verdict, report })
       : { key: null, reusable: false, why: null, parts: null };
-    const known = { tool: `still-green ${version()}`, cwd: command.cwd, fresh: options.fresh };
-    writeRecord(folder, buildRecord({ ...job, ...known, ...seen, ...worth }));
+    const { fresh, tier } = options;
+    const known = { tool: `still-green ${version()}`, cwd: command.cwd, tier: tier?.tier ?? null, fresh };
+    const record = buildRecord({ ...job, ...known, ...seen, ...worth });
+    writeRecord(folder, record);
+    const slow = attempt("cannot tell which files are slow", () => slowFiles(folder, record, job.project.config));
+    if (slow) say(slow);
   });
   return { ...ended, code: exit };
 }
@@ -101,20 +111,20 @@ interface Job extends Subject {
 }
 
 /** null for a run that leaves no record. */
-function prepare(command: Command, adapters: Adapter[]): Job | null {
-  const subject = subjectOf(command, adapters);
+function prepare(command: Command, tier: Choice | null, adapters: Adapter[]): Job | null {
+  const subject = subjectOf(command, tier, adapters);
   if (subject === null) return null;
   const at = new Date();
   return { ...subject, id: newRunId(at), at, scratch: mkdtempSync(join(tmpdir(), "still-green-")) };
 }
 
-export function subjectOf(command: Command, adapters: Adapter[]): Subject | null {
+export function subjectOf(command: Command, tier: Choice | null, adapters: Adapter[]): Subject | null {
   let plan: Plan | null = null;
   for (const adapter of adapters) plan ??= adapter(command);
   if (plan?.watch) return null;
   const project = findProject(command.cwd);
   const folder = projectFolder(command.env, project.name, command.cwd);
-  return { command, project, plan: plan ?? other(command), folder };
+  return { command, tier, project, plan: plan ?? other(command), folder };
 }
 
 /** What the caller typed that matched nothing, or null. */

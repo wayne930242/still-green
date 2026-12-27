@@ -36,8 +36,9 @@ A run in which every test is skipped, a file of plain assertions and an empty sh
 ## Commands
 
 ```text
-still-green [--allow-empty] [--fresh "<why>"] [--reuse-only] [--] <test command>
+still-green [--allow-empty] [--tier small|large|all] [--fresh "<why>"] [--reuse-only] [--] <test command>
 still-green why <test command>
+still-green report [--json] [--since 7d] [DIR…]
 still-green --help
 still-green --version
 ```
@@ -74,7 +75,7 @@ In doubt the command runs. That is so when
 
 - something failed on the same inputs before, in this command or another one, even if it passed since;
 - a file that git ignores is not declared, a link leaves the checkout, or git cannot vouch for the files (a submodule that is not clean, a nested repository, a filter, converted line ends, `core.filemode=false`);
-- a test file ran no test, or connected to another machine;
+- a test file is large, ran no test, or connected to another machine;
 - a file changed during the run;
 - the run asks for more than an answer, such as coverage or a report for a machine;
 - still-green knows only the exit code of the runner.
@@ -89,6 +90,18 @@ still-green cannot see everything a test depends on. These stay open:
 - state an earlier test left behind, empty folders, and services on the same machine;
 - connections made by a program that a test starts;
 - a failure seen only on another machine.
+
+## Tiers and times
+
+A test file is large when a glob in `tiers.large.files` matches its path, and small otherwise, so a new file needs no list.
+`--tier small` runs the small files among those a `node --test` command names, `--tier large` the large ones.
+A tier without a file ends 126.
+Large files always run: a pass that holds one is never reused.
+
+`still-green report` lists the slowest files, the time of each tier and the time of the whole against `budget`.
+Given folders, such as the records of several CI shards, it reads them as one run.
+It ends 0 over budget too.
+A small file whose last five quiet runs have a median over `small.file` is named after the run and in the report.
 
 ## Records
 
@@ -136,7 +149,9 @@ The nearest one from the working folder up to the git root counts, and paths in 
   "outputs": ["dist/server", "coverage"],
   "noReuse": ["tests/history.test.ts"],
   "facts": [["git", "--version"]],
-  "small": { "reuse": "24h" }
+  "tiers": { "large": { "files": ["tests/**/*.large.test.ts"] } },
+  "small": { "file": "30s", "reuse": "24h" },
+  "budget": "10m"
 }
 ```
 
@@ -150,6 +165,8 @@ The nearest one from the working folder up to the git root counts, and paths in 
 | `noReuse` | Test files that depend on more than the inputs, such as the history or another checkout. A run with one of them is never reused. |
 | `facts` | Commands whose output counts. |
 | `ignoreEnv` | Variables that do not count. still-green already leaves out those that tell only the terminal, the session or the number of workers. |
+| `tiers.large.files` | The large test files. |
+| `small.file`, `budget` | How long a small file and the whole may take. |
 | `small.reuse` | How long a pass holds: `"24h"` unless you say otherwise. `false` turns reuse off. |
 
 Paths and globs are relative to the file's folder.

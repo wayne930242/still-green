@@ -65,6 +65,26 @@ export const nodeTest: Adapter = (command) => {
   return ours === null ? plan : { ...plan, reports: true, argv: [program, ...ours, ...words] };
 };
 
+/**
+ * The file patterns of a `node --test` command, which end it, for a caller that names files in their place.
+ * `doubt` says why that cannot be done safely. null for another command.
+ */
+export function testPatterns({ argv: [program = "", ...words], env }: Command) {
+  if (!/^node(\.exe)?$/i.test(basename(program))) return null;
+  const typed = split(words);
+  if (!typed.options.some((option) => option.name === "--test")) return null;
+  const inherited = split((env.NODE_OPTIONS ?? "").split(/\s+/).filter(Boolean));
+  const names = [...inherited.options, ...typed.options].map((option) => option.name);
+  const config = names.some((name) => /^--experimental-(default-)?config-file$/.test(name));
+  let doubt: string | null = null;
+  if (misread(typed)) doubt = "an option still-green does not know stands before the files";
+  else if (typed.rest.some((word) => word.startsWith("-"))) doubt = "an option stands among the files";
+  else if (config && typed.rest.length === 0) doubt = "a Node config file may say which files are tests";
+  /** What changes which endings Node takes for tests. */
+  const flags = typed.options.map((option) => option.word).filter((word) => /-(strip|transform)-types$/.test(word));
+  return { patterns: typed.rest, flags, doubt };
+}
+
 interface Split {
   options: Option[];
   rest: string[];

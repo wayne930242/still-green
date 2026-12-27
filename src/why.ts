@@ -4,10 +4,10 @@ import { type Answer, decide } from "./reuse.ts";
 import { type Options, subjectOf } from "./run.ts";
 import { say } from "./tool.ts";
 
-function look(command: Command, { fresh }: Options, adapters: Adapter[]): Answer {
+function look(command: Command, { fresh, tier }: Options, adapters: Adapter[]): Answer {
   const run = (text: string): Answer => ({ pass: null, text });
   try {
-    const subject = subjectOf(command, adapters);
+    const subject = subjectOf(command, tier, adapters);
     return subject === null ? run("a watching runner is not recorded") : decide(subject, fresh).answer;
   } catch (error) {
     return run(error instanceof Error ? error.message : String(error));

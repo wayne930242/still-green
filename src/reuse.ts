@@ -8,12 +8,15 @@ import type { Report } from "./events.ts";
 import { digest, type Inputs, inputsOf, type Parts } from "./key.ts";
 import { pathIn, type Run, type RunRecord, type Verdict, whatOf } from "./record.ts";
 import { markRed, readRecords, recordNames, redSince, renewMark } from "./store.ts";
+import { type Choice, tierOf } from "./tiers.ts";
 import { say } from "./tool.ts";
 import { within } from "./tree.ts";
 
 /** A command in its project, before it runs. */
 export interface Subject {
   command: Command;
+  /** What `--tier` chose; null without it. */
+  tier: Choice | null;
   plan: Plan;
   project: Project;
   /** Where the project's records are. */
@@ -32,7 +35,7 @@ export interface Question {
 }
 
 /** null when the project does not reuse. */
-function ask({ command, plan, project }: Subject): Question | null {
+function ask({ command, tier, plan, project }: Subject): Question | null {
   const holds = project.config?.small?.reuse ?? "24h";
   if (project.config === null || holds === false) return null;
   const hold = milliseconds(holds) ?? 0;
@@ -41,12 +44,20 @@ function ask({ command, plan, project }: Subject): Question | null {
   try {
     const inputs = inputsOf(command, project);
     // The words themselves: a record hides some, and tells two hidden ones apart by 16 bits only.
-    const words = [plan.args, plan.select].map((list) => list.map((word) => word.raw));
-    const key = digest([inputs.hash, plan.runner, pathIn(project, command.cwd), plan.shard, ...words]);
-    return { inputs, key, faults: [...inputs.faults, ...wordFaults(command, plan, inputs)], hold };
+    const [args = [], select = []] = [plan.args, plan.select].map((list) => list.map((word) => word.raw));
+    // The files a tier chose, too: they were listed before the inputs were read.
+    const chosen = tier && [tier.tier, tier.narrow(select)];
+    const key = digest([inputs.hash, plan.runner, pathIn(project, command.cwd), plan.shard, args, select, chosen]);
+    const faults = [...tierFaults(tier), ...inputs.faults, ...wordFaults(command, plan, inputs)];
+    return { inputs, key, faults, hold };
   } catch (error) {
     return unknown(error instanceof Error ? error.message : String(error));
   }
+}
+
+function tierFaults(tier: Choice | null): string[] {
+  if (tier?.tier === "large") return ["the large tier always runs"];
+  return tier?.tier === null ? ["the files of its tier cannot be told"] : [];
 }
 
 /** Options that ask for more than an answer, or make each run another one. */
@@ -86,7 +97,7 @@ export function decide(subject: Subject, fresh: string | null): { question: Ques
   if (question === null)
     return run(subject.project.config ? "small.reuse is false" : "no still-green.json, so nothing is reused");
   if (fresh !== null) return run(`fresh: ${fresh}`);
-  const { hash } = whatOf({ ...subject, cwd: subject.command.cwd });
+  const { hash } = whatOf({ ...subject, cwd: subject.command.cwd, tier: subject.tier?.tier ?? null });
   return { question, answer: answer(question, subject.folder, hash) };
 }
 
@@ -181,6 +192,7 @@ function refusal(
   if (silent) return `${show(silent.file)} ran no test`;
   for (const { file } of report.files) {
     if (inputs?.noReuse.some((path) => relative(path, file) === "")) return `${show(file)} is in noReuse`;
+    if (tierOf(pathIn(project, file), project.config) === "large") return `${show(file)} is in the large tier`;
     if (!inputs?.has(file)) return `${show(file)} is neither in git nor an input`;
   }
   const [reached] = report.reached;
