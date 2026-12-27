@@ -1,13 +1,16 @@
-import { mkdtempSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Adapter, Plan } from "./adapter.ts";
 import { other } from "./adapters/other.ts";
 import { type Command, type Ended, runChild } from "./child.ts";
-import { findProject, type Project } from "./config.ts";
+import { findProject } from "./config.ts";
 import { eventsVariable, type Report, readReport } from "./events.ts";
 import { buildRecord, currentLoad, verdictOf } from "./record.ts";
+import { decide, type Subject, settle } from "./reuse.ts";
 import { newRunId, projectFolder, prune, writeRecord } from "./store.ts";
+import { say, version } from "./tool.ts";
 
 /** Set for everything a run starts, so that a test run inside a test run just runs. */
 export const runVariable = "STILL_GREEN_RUN";
@@ -15,10 +18,12 @@ export const runVariable = "STILL_GREEN_RUN";
 export interface Options {
   /** Keep the runner's 0 when nothing matched. */
   allowEmpty: boolean;
+  /** Why to run although a pass may hold. */
+  fresh: string | null;
 }
 
 /**
- * Runs the command and records it. The exit code is the command's own, with one exception, and only towards red:
+ * Runs the command and records it, or answers 0 when it passed before on the same inputs. The exit code is the command's own, with one exception, and only towards red:
  * 126 when it ended 0 although nothing matched the files or names the caller typed.
  * Whatever goes wrong with the bookkeeping is said on stderr and changes nothing else.
  */
@@ -27,11 +32,21 @@ export async function run(command: Command, options: Options, adapters: Adapter[
   if (!job) return runChild(command);
 
   const { id, plan, folder, scratch } = job;
+  const clear = () => attempt(`${scratch} stays`, () => rmSync(scratch, { recursive: true, force: true }));
+  const decided = attempt("nothing is reused", () => decide(job, options.fresh));
+  const question = decided?.question ?? null;
+  if (decided?.answer.pass) {
+    say(`not run: ${decided.answer.text}. Again: --fresh "<why>"`);
+    clear();
+    return { code: 0, signal: null, stopped: false, notStarted: null };
+  }
+  if (question !== null) say(`runs: ${short(decided?.answer.text ?? "")}`);
+
   const events = join(scratch, "events");
   const env = { ...command.env, [runVariable]: id, [eventsVariable]: events };
   const load = currentLoad();
   const began = performance.now();
-  const ended = await runChild({ ...command, argv: plan.argv, env }, () => {
+  const ended = await runChild({ ...command, argv: question?.key ? watched(plan.argv) : plan.argv, env }, () => {
     try {
       prune(folder);
     } catch {
@@ -41,7 +56,7 @@ export async function run(command: Command, options: Options, adapters: Adapter[
   const ms = performance.now() - began;
 
   const report = plan.reports ? readReport(events) : null;
-  attempt(`${scratch} stays`, () => rmSync(scratch, { recursive: true, force: true }));
+  clear();
   if (ended.notStarted !== null) return ended;
 
   const nothing = ended.code === 0 && report?.complete ? unmatched(plan, report) : null;
@@ -55,32 +70,50 @@ export async function run(command: Command, options: Options, adapters: Adapter[
 
   attempt("this run is not recorded", () => {
     const seen = { verdict, exit, signal: ended.signal, ms, load: [load, currentLoad()] as [number, number], report };
-    writeRecord(folder, buildRecord({ ...job, tool: `still-green ${version()}`, cwd: command.cwd, ...seen }));
+    const worth = question
+      ? settle(job, question, { ...job, verdict, report })
+      : { key: null, reusable: false, why: null, parts: null };
+    const known = { tool: `still-green ${version()}`, cwd: command.cwd, fresh: options.fresh };
+    writeRecord(folder, buildRecord({ ...job, ...known, ...seen, ...worth }));
   });
   return { ...ended, code: exit };
 }
 
-interface Job {
+/** The first reason. `still-green why` names them all. */
+const short = (text: string) => {
+  const [first, ...more] = text.split("\n");
+  return more.length === 0 ? first : `${first}, and ${more.length} more: still-green why <the command>`;
+};
+
+/** Our check for connections to other machines goes into each test process. Node hands it on. */
+const watched = ([program = "", ...words]: string[]) => [
+  program,
+  `--require=${fileURLToPath(new URL("../preload/connect.cjs", import.meta.url))}`,
+  ...words,
+];
+
+interface Job extends Subject {
   id: string;
   at: Date;
-  project: Project;
-  plan: Plan;
-  /** Where the project's records are. */
-  folder: string;
   /** A private folder for the time of the run. */
   scratch: string;
 }
 
 /** null for a run that leaves no record. */
 function prepare(command: Command, adapters: Adapter[]): Job | null {
+  const subject = subjectOf(command, adapters);
+  if (subject === null) return null;
+  const at = new Date();
+  return { ...subject, id: newRunId(at), at, scratch: mkdtempSync(join(tmpdir(), "still-green-")) };
+}
+
+export function subjectOf(command: Command, adapters: Adapter[]): Subject | null {
   let plan: Plan | null = null;
   for (const adapter of adapters) plan ??= adapter(command);
   if (plan?.watch) return null;
-  const at = new Date();
   const project = findProject(command.cwd);
   const folder = projectFolder(command.env, project.name, command.cwd);
-  const scratch = mkdtempSync(join(tmpdir(), "still-green-"));
-  return { id: newRunId(at), at, project, plan: plan ?? other(command), folder, scratch };
+  return { command, project, plan: plan ?? other(command), folder };
 }
 
 /** What the caller typed that matched nothing, or null. */
@@ -99,14 +132,4 @@ function attempt<T>(otherwise: string, work: () => T): T | undefined {
     say(`${otherwise}: ${error instanceof Error ? error.message : String(error)}`);
     return undefined;
   }
-}
-
-export function say(text: string): void {
-  try {
-    writeSync(2, `still-green: ${text}\n`);
-  } catch {}
-}
-
-export function version(): string {
-  return (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
 }

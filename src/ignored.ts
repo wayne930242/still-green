@@ -1,0 +1,79 @@
+import { createHash, type Hash } from "node:crypto";
+import { globSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { basename, join, relative, resolve, sep } from "node:path";
+import type { Project } from "./config.ts";
+import { type Checkout, leaves, within } from "./tree.ts";
+
+/** What tests may read although git ignores it. */
+export interface Ignored {
+  /** Of the declared inputs. */
+  inputs: string;
+  /** Of the `.env` files. It belongs into the key only, since a record must not help to guess them. */
+  secrets: string;
+  /** The `node_modules` folders. */
+  modules: string[];
+  has: (file: string) => boolean;
+  faults: string[];
+}
+
+/** Left behind by the system and by tools, and read by no test. */
+const harmless = /^(\.DS_Store|Thumbs\.db|__pycache__|\.(pytest|mypy|ruff)_cache|\.eslintcache)$/;
+
+/** The existing paths each entry of the config stands for. */
+export const matching = (root: string, entries: string[] = []) =>
+  entries.map((entry) => {
+    // Nobody means the files of installed packages with `**`.
+    const exclude = (name: string) => basename(name) === "node_modules" && !entry.includes("node_modules");
+    return { entry, paths: globSync(entry, { cwd: root, exclude }).map((path) => resolve(root, path)) };
+  });
+
+export function readIgnored(checkout: Checkout, { root, config }: Project): Ignored {
+  const faults: string[] = [];
+  const modules: string[] = [];
+  const secrets = createHash("sha256");
+  const declared = matching(root, config?.inputs);
+  for (const { entry, paths } of declared) if (paths.length === 0) faults.push(`input ${entry} matches nothing`);
+  const inputs = declared.flatMap(({ paths }) => paths).sort();
+  const outputs = matching(root, config?.outputs).flatMap(({ paths }) => paths);
+  const show = (path: string) => relative(checkout.root, path).split(sep).join("/");
+  // Where a declared path would lie, so that its neighbours are named and not the folder that holds them all.
+  const places = [...(config?.inputs ?? []), ...(config?.outputs ?? [])].map((entry) =>
+    resolve(root, entry.replace(/[^/]*[*?[{(!].*$/s, "")),
+  );
+  const covers = (list: string[], path: string) => list.some((entry) => within(entry, path));
+
+  const add = (hash: Hash, path: string): void => {
+    const stat = lstatSync(path);
+    const name = relative(root, path).split(sep).join("/");
+    if (stat.isSymbolicLink()) {
+      if (leaves(checkout.root, path)) faults.push(`link ${show(path)} leaves the checkout`);
+      hash.update(JSON.stringify([name, "link", readlinkSync(path)]));
+    } else if (stat.isDirectory()) {
+      hash.update(JSON.stringify([name, "folder"]));
+      for (const child of readdirSync(path).sort()) add(hash, join(path, child));
+    } else {
+      hash.update(JSON.stringify([name, stat.mode & 0o100, stat.size])).update(readFileSync(path));
+    }
+  };
+
+  const visit = (path: string): void => {
+    const name = basename(path);
+    if (name === "node_modules") modules.push(path);
+    else if (name.startsWith(".env")) add(secrets, path);
+    else if (harmless.test(name) || covers(outputs, path) || covers(inputs, path)) return;
+    else if (lstatSync(path).isDirectory() && [...inputs, ...outputs, ...places].some((entry) => within(path, entry)))
+      for (const child of readdirSync(path).sort()) visit(join(path, child));
+    else faults.push(`${show(path)} is ignored by git and not declared`);
+  };
+  for (const path of checkout.ignored) visit(join(checkout.root, path));
+
+  const read = createHash("sha256");
+  for (const path of inputs) {
+    // An input may lie outside when the config says so, but not behind a link.
+    if (within(checkout.root, path) && leaves(checkout.root, path))
+      faults.push(`link ${show(path)} leaves the checkout`);
+    else add(read, path);
+  }
+  const has = (file: string) => checkout.files.has(show(file)) || covers(inputs, file);
+  return { inputs: read.digest("hex"), secrets: secrets.digest("hex"), modules, has, faults };
+}

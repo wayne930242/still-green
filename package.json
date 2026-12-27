@@ -28,6 +28,7 @@
   },
   "files": [
     "dist",
+    "preload",
     "README.md",
     "LICENSE"
   ],

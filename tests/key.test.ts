@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -12,7 +13,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { findProject } from "../src/config.ts";
 import { inputsOf } from "../src/key.ts";
 import { node, repo } from "./repo.ts";
@@ -87,6 +89,39 @@ test("an edit of the same size in the second of the commit is seen", (t) => {
     utimesSync(join(w.cwd, "racy.js"), mtime, mtime);
     assert.notEqual(clean(w).hash, before);
   }
+});
+
+test("an edit that keeps size and time is seen, however little the user lets git look", { skip: !posix }, (t) => {
+  const w = repo(t, { "a.txt": "1" });
+  const old = new Date("2020-01-01");
+  utimesSync(join(w.cwd, "a.txt"), old, old);
+  for (const setting of ["core.trustctime=false", "core.checkStat=minimal", "core.untrackedCache=true"])
+    w.git("config", ...setting.split("="));
+  w.git("status");
+  changes(w, "content", () => {
+    w.write("a.txt", "2");
+    utimesSync(join(w.cwd, "a.txt"), old, old);
+  });
+});
+
+test("inside a git hook the checkout itself is read", (t) => {
+  const w = repo(t, { "a.txt": "1" });
+  const env = { GIT_DIR: join(w.temp, "other"), GIT_INDEX_FILE: join(w.temp, "index"), GIT_WORK_TREE: w.temp };
+  assert.equal(clean(w, { env }).parts.tree, clean(w).parts.tree);
+});
+
+test("another version of still-green has another key", async (t) => {
+  const w = repo(t);
+  const [here, copy] = [join(import.meta.dirname, ".."), join(w.temp, "copy")];
+  cpSync(join(here, "src"), join(copy, "src"), { recursive: true });
+  const about = JSON.parse(readFileSync(join(here, "package.json"), "utf8"));
+  const hash = async (version: string) => {
+    writeFileSync(join(copy, "package.json"), JSON.stringify({ ...about, version }));
+    const other = (await import(pathToFileURL(join(copy, "src", "key.ts")).href)) as { inputsOf: typeof inputsOf };
+    return other.inputsOf({ argv: [node], cwd: w.cwd, env: w.env }, findProject(w.cwd)).hash;
+  };
+  assert.equal(await hash(about.version), clean(w).hash);
+  assert.notEqual(await hash("99.0.0"), clean(w).hash);
 });
 
 test("the user's index, objects and refs stay as they are", (t) => {
@@ -265,6 +300,12 @@ for (const [name, { files = {}, config = {}, breaks, says, env = {}, skip = fals
     breaks: (w) => w.git("config", "core.filemode", "false"),
     says: /core\.filemode is false/,
   },
+  "a file its owner may not write": {
+    files: { "a.txt": "a" },
+    breaks: (w) => chmodSync(join(w.cwd, "a.txt"), 0o400),
+    says: /may not read or write a\.txt/,
+    skip: !posix,
+  },
   "a merge in progress": {
     files: { "a.txt": "a" },
     breaks: (w) => {
@@ -310,6 +351,31 @@ test("without git, or without a commit, nothing is known of the inputs", (t) => 
   assert.throws(() => look(w));
   w.git("init", "-q");
   assert.throws(() => look(w));
+});
+
+test("a folder git cannot look into tells nothing", { skip: !posix || process.getuid?.() === 0 }, (t) => {
+  const w = repo(t);
+  w.write("closed/a.txt", "");
+  chmodSync(join(w.cwd, "closed"), 0);
+  try {
+    assert.throws(() => look(w), /git status: .*closed/);
+  } finally {
+    chmodSync(join(w.cwd, "closed"), 0o755);
+  }
+});
+
+test("a config in a part of the checkout still answers for all of it", (t) => {
+  const files = { ".gitignore": "dist\n", "part/a.js": "", "lib/b.js": "" };
+  const w = repo(t, { ...files, "part/still-green.json": `{ "v": 1, "git": "tree", "inputs": ["../lib/dist"] }` });
+  w.write("lib/dist/b.js", "1");
+  const cwd = join(w.cwd, "part");
+  const first = clean(w, { cwd }).hash;
+  w.write("lib/dist/b.js", "2");
+  const second = clean(w, { cwd }).hash;
+  w.write("lib/b.js", "2");
+  assert.equal(new Set([first, second, clean(w, { cwd }).hash]).size, 3);
+  w.write("dist/x", "");
+  assert.match(look(w, { cwd }).faults.join(), /dist is ignored by git and not declared/);
 });
 
 test("installed packages count: nested ones, npm's list, and those of a folder above", (t) => {

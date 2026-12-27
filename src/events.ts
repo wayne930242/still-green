@@ -11,6 +11,8 @@ export type Event =
   | { t: "tests"; file: string; tests: number; skipped: number }
   /** A failed test, or with an empty name the file itself. */
   | { t: "failed"; file: string; name: string }
+  /** A test process connected to another machine. */
+  | { t: "network"; file: string }
   | { t: "end" };
 
 /**
@@ -44,6 +46,8 @@ export interface Report {
   runtime: string | null;
   files: FileReport[];
   failed: { file: string; name: string }[];
+  /** Files seen reaching another machine. */
+  reached: string[];
   /** The runner reported to its end. */
   complete: boolean;
 }
@@ -52,13 +56,14 @@ export interface Report {
 export function readReport(path: string): Report {
   const files = new Map<string, FileReport>();
   const counts = new Map<string, { tests: number; skipped: number }>();
-  const report: Report = { runtime: null, files: [], failed: [], complete: false };
+  const report: Report = { runtime: null, files: [], failed: [], reached: [], complete: false };
   for (const event of read(path)) {
     if (event.t === "run") report.runtime = event.runtime;
     else if (event.t === "file")
       files.set(event.file, { file: event.file, ok: event.ok, ms: event.ms, tests: 0, skipped: 0 });
     else if (event.t === "tests") counts.set(event.file, { tests: event.tests, skipped: event.skipped });
     else if (event.t === "failed") report.failed.push({ file: event.file, name: event.name });
+    else if (event.t === "network") report.reached.push(event.file);
     else if (event.t === "end") report.complete = true;
   }
   for (const { file } of report.failed) {

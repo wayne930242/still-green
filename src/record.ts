@@ -5,6 +5,7 @@ import type { Plan, Word } from "./adapter.ts";
 import type { Ended } from "./child.ts";
 import type { Project } from "./config.ts";
 import type { Report } from "./events.ts";
+import type { Parts } from "./key.ts";
 
 /**
  * - `green`: ended 0, reported to the end, and a test ran.
@@ -47,7 +48,10 @@ export interface RunRecord {
   reusable: boolean;
   /** Why the run is not reusable. */
   why: string | null;
-  parts: { runtime: string | null; os: string };
+  /** The reason given with `--fresh`. */
+  fresh?: string | null;
+  /** Of the inputs only what a reader may compare. Without a key only `runtime` and `os` are known. */
+  parts: { runtime: string | null; os: string } & Partial<Omit<Parts, "runtime" | "os">>;
   /** `load` is the machine's one-minute average at the start and at the end, not divided by `cores`. */
   machine: { name: string; cores: number; load: [number, number] | null; workers: number | null };
   /** null when only the exit code is known. `failed` counts tests, and files that failed by themselves. */
@@ -71,6 +75,11 @@ export interface Run {
   exit: number | null;
   signal: string | null;
   report: Report | null;
+  key: string | null;
+  reusable: boolean;
+  why: string | null;
+  fresh: string | null;
+  parts: Parts | null;
 }
 
 export function verdictOf({ code, stopped }: Ended, report: Report | null): Verdict {
@@ -81,10 +90,22 @@ export function verdictOf({ code, stopped }: Ended, report: Report | null): Verd
   return report.files.some((file) => file.tests > file.skipped) ? "green" : "empty";
 }
 
+export const pathIn = ({ root }: Project, file: string) => relative(root, file).split(sep).join("/") || ".";
+
+/** The command as a record shows it. */
+export function whatOf({ project, plan, cwd }: Pick<Run, "project" | "plan" | "cwd">): RunRecord["what"] {
+  const what = { runner: plan.runner, cwd: pathIn(project, cwd), shard: plan.shard, tier: null };
+  return {
+    hash: digest(JSON.stringify([what, plan.args.map(blurred), plan.select.map(blurred)])),
+    ...what,
+    args: plan.args.map((word) => word.show),
+    select: plan.select.length > 5 ? `${plan.select.length} files` : plan.select.map((word) => word.show).join(" "),
+  };
+}
+
 export function buildRecord(run: Run): RunRecord {
   const { project, plan, report } = run;
-  const path = (file: string) => relative(project.root, file).split(sep).join("/") || ".";
-  const what = { runner: plan.runner, cwd: path(run.cwd), shard: plan.shard, tier: null };
+  const path = (file: string) => pathIn(project, file);
   const files = (report?.files ?? [])
     .map(({ file, ok, ms, tests, skipped }): FileRow => [path(file), ok ? "pass" : "fail", ms, tests, skipped])
     .sort(([a], [b]) => (a < b ? -1 : 1));
@@ -99,16 +120,12 @@ export function buildRecord(run: Run): RunRecord {
     verdict: run.verdict,
     exit: run.exit,
     signal: run.signal,
-    what: {
-      hash: digest(JSON.stringify([what, plan.args.map(blurred), plan.select.map(blurred)])),
-      ...what,
-      args: plan.args.map((word) => word.show),
-      select: plan.select.length > 5 ? `${plan.select.length} files` : plan.select.map((word) => word.show).join(" "),
-    },
-    key: null,
-    reusable: false,
-    why: null,
-    parts: { runtime: report?.runtime ?? null, os: `${platform()} ${arch()}` },
+    what: whatOf(run),
+    key: run.key,
+    reusable: run.reusable,
+    why: run.why,
+    fresh: run.fresh,
+    parts: { runtime: report?.runtime ?? null, os: `${platform()} ${arch()}`, ...run.parts },
     machine: {
       name: hostname().split(".", 1)[0] ?? "",
       cores: cpus().length,

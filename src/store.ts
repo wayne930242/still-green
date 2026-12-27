@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
+  existsSync,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -13,14 +14,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { RunRecord } from "./record.ts";
 
 /*
  * <store>/<project>/runs/<what, 12 digits>/<time>-<key, 12 digits>-<random>.json   one run, one file
  *
- * What belongs to the inputs and not to one command, such as a mark that something failed on them,
- * gets its own folder beside `runs`. Such a mark has to outlive the records it speaks against.
+ * <store>/<project>/red/<inputs, 32 digits>   something failed on these inputs, whatever the command
+ *
+ * A mark has to outlive the records it speaks against, so each later run on its inputs renews its time.
  */
 
 const day = 24 * 60 * 60 * 1000;
@@ -48,13 +50,15 @@ export function writeRecord(folder: string, record: RunRecord): string {
   return file;
 }
 
-/** The records of one command, oldest first. A file that cannot be read as a record counts as absent. */
-export function readRecords(folder: string, what: string): RunRecord[] {
-  return list(runsFolder(folder, what))
+/** The files of one command's records, oldest first. */
+export const recordNames = (folder: string, what: string): string[] =>
+  list(runsFolder(folder, what))
     .filter((name) => name.endsWith(".json"))
-    .sort()
-    .map((name) => readRecord(join(runsFolder(folder, what), name)))
-    .filter((record) => record !== null);
+    .sort();
+
+/** The records of one command, oldest first. A file that cannot be read as a record counts as absent. */
+export function readRecords(folder: string, what: string, names = recordNames(folder, what)): RunRecord[] {
+  return names.map((name) => readRecord(join(runsFolder(folder, what), name))).filter((record) => record !== null);
 }
 
 export function readRecord(file: string): RunRecord | null {
@@ -64,6 +68,33 @@ export function readRecord(file: string): RunRecord | null {
   } catch {
     return null;
   }
+}
+
+const markFile = (folder: string, inputs: string) => join(folder, "red", inputs.slice(0, 32));
+
+/** Says for good that something failed on these inputs. */
+export function markRed(folder: string, inputs: string, run: { id: string; at: string }): void {
+  writeWhole(markFile(folder, inputs), `${JSON.stringify({ v: 1, ...run })}\n`);
+}
+
+/** When something failed on these inputs, or null. Throws when that cannot be told. */
+export function redSince(folder: string, inputs: string): string | null {
+  const file = markFile(folder, inputs);
+  try {
+    return String(JSON.parse(readFileSync(file, "utf8")).at);
+  } catch (error) {
+    if (error instanceof SyntaxError) return "";
+    // Windows says the same of a missing file and of a folder that is none.
+    const marks = statSync(dirname(file), { throwIfNoEntry: false });
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || marks?.isDirectory() === false) throw error;
+    return null;
+  }
+}
+
+/** Keeps a mark, if there is one, for as long as the records of today. */
+export function renewMark(folder: string, inputs: string, now = Date.now()): void {
+  const file = markFile(folder, inputs);
+  if (existsSync(file)) utimesSync(file, now / 1000, now / 1000);
 }
 
 /** A reader sees the whole file or none, whatever happens to the writer. */
@@ -85,7 +116,7 @@ function writeWhole(file: string, text: string): void {
   }
 }
 
-/** Once a day: drops runs older than 30 days, then the oldest beyond 200 MB. */
+/** Once a day: drops runs older than 30 days, then the oldest beyond 200 MB, and marks nobody renewed for 60 days. */
 export function prune(folder: string, now = Date.now(), limit = kept): void {
   const stamp = join(folder, "pruned");
   if (now - (age(stamp) ?? 0) < day) return;
@@ -105,6 +136,11 @@ export function prune(folder: string, now = Date.now(), limit = kept): void {
   for (const { file, time, size } of files) {
     bytes += size;
     if (now - time > limit.days * day || bytes > limit.bytes) rmSync(file, { force: true });
+  }
+  // Every record of a mark's inputs is gone by now, since the last of them renewed it.
+  for (const name of list(join(folder, "red"))) {
+    const file = join(folder, "red", name);
+    if (now - (age(file) ?? now) > 2 * limit.days * day) rmSync(file, { force: true });
   }
 }
 

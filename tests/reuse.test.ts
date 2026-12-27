@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import test from "node:test";
 import type { RunRecord } from "../src/record.ts";
 import { counted, node, repo } from "./repo.ts";
 import { cli, posix, suite, world } from "./world.ts";
@@ -250,12 +250,12 @@ test("a run that proves too little is not reused", (t) => {
       /tree changed during the run/,
     ],
     ["a file the project names", {}, [], /a\.test\.mjs is in noReuse/, { noReuse: ["./a.*"] }],
-    ["a module from outside", {}, ["--import", "../temp/setup.mjs"], /setup\.mjs is outside the checkout/],
+    ["a module from outside", {}, ["--import", "../temp/setup.mjs"], /--import leads out of the checkout/],
   ] as [string, Record<string, string>, string[], RegExp, object?][]) {
     const w = repo(t, { ...files, ...more }, { config });
     writeFileSync(join(w.temp, "setup.mjs"), "");
     const all = [node, "--test", ...words, "*.test.mjs"];
-    assert.deepEqual([go(w, all).code, go(w, all).ran], [0, 1], name);
+    passes(w, all);
     assert.deepEqual([last(w).verdict, last(w).reusable], ["green", false], name);
     assert.match(last(w).why ?? "", why);
   }
@@ -282,11 +282,27 @@ test("a test that reaches another machine is named and not reused", (t) => {
       setTimeout(() => { socket.destroy(); done(); }, 200);
     }));`;
   const fetching = `import test from "node:test";
-    test("fetch", () => fetch("http://192.0.2.1:9/", { signal: AbortSignal.timeout(200) }).catch(() => {}));`;
+    test("fetch", () => fetch("http://192.0.2.1:8080/", { signal: AbortSignal.timeout(200) }).catch(() => {}));`;
   for (const [text, far] of [
     [reach(`{ host: "192.0.2.1", port: 9 }`), true],
     [reach(`9, "192.0.2.1"`), true],
     [fetching, true],
+    [
+      `import http from "node:http"; import test from "node:test";
+      test("get", () => new Promise((done) => http.get("http://192.0.2.1:8080/", { timeout: 200 }).on("error", done)
+        .on("timeout", function () { this.destroy(); done(); })));`,
+      true,
+    ],
+    [
+      `import http from "node:http"; import test from "node:test";
+      test("own server", async () => {
+        const server = http.createServer((_, answer) => answer.end("hello")).listen(0);
+        await new Promise((done) => server.once("listening", done));
+        await (await fetch("http://localhost:" + server.address().port + "/some/path")).text();
+        server.closeAllConnections(); server.close();
+      });`,
+      false,
+    ],
     [reach("9"), false],
     [reach(`9, "127.0.0.1"`), false],
     [reach(`{ port: 9, host: "::1" }`), false],
@@ -301,6 +317,25 @@ test("a test that reaches another machine is named and not reused", (t) => {
       assert.match(err, /a\.test\.mjs reached another machine/);
     }
   }
+});
+
+test("the newest run on the same inputs decides, also when it proved too little", (t) => {
+  const w = repo(t, files);
+  passes(w);
+  // Whoever edits a file during a run learns nothing of either state.
+  const slow = w.bare([
+    node,
+    "-e",
+    `const { spawn } = require("node:child_process"); const { writeFileSync } = require("node:fs");
+    const run = spawn(process.execPath, ${JSON.stringify([cli, "--fresh", "again", ...command])}, { stdio: ["ignore", "ignore", "pipe"] });
+    run.stderr.once("data", () => writeFileSync("late.txt", ""));
+    run.on("exit", (code) => process.exit(code));`,
+  ]);
+  assert.equal(slow.code, 0);
+  rmSync(join(w.cwd, "late.txt"));
+  assert.match(last(w).why ?? "", /tree changed during the run/);
+  runs(w, /the last run on the same inputs is not reusable: tree changed/);
+  reused(w);
 });
 
 test("two runs of one key at once both run", async (t) => {
