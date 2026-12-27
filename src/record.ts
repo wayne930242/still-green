@@ -1,6 +1,14 @@
+import { createHash } from "node:crypto";
+import { arch, cpus, hostname, loadavg, platform } from "node:os";
+import { relative, sep } from "node:path";
+import type { Plan, Word } from "./adapter.ts";
+import type { Ended } from "./child.ts";
+import type { Project } from "./config.ts";
+import type { Report } from "./events.ts";
+
 /**
  * - `green`: ended 0, reported to the end, and a test ran.
- * - `red`: ended with another code, or a file failed.
+ * - `red`: ended with another code, crashed, or a file failed.
  * - `empty`: ended 0 and no test decided anything.
  * - `partial`: ended 0 without a whole report.
  * - `stopped`: asked to stop from outside.
@@ -48,3 +56,74 @@ export interface RunRecord {
   /** File and test name, at most 50. An empty name means the file itself. */
   failed: [path: string, name: string][];
 }
+
+/** What a finished run knows of itself. */
+export interface Run {
+  id: string;
+  tool: string;
+  project: Project;
+  cwd: string;
+  plan: Plan;
+  at: Date;
+  ms: number;
+  load: [number, number];
+  verdict: Verdict;
+  exit: number | null;
+  signal: string | null;
+  report: Report | null;
+}
+
+export function verdictOf({ code, stopped }: Ended, report: Report | null): Verdict {
+  if (stopped) return "stopped";
+  if (code !== 0 || report?.files.some((file) => !file.ok) || report?.failed.length) return "red";
+  if (report === null) return "green";
+  if (!report.complete) return "partial";
+  return report.files.some((file) => file.tests > file.skipped) ? "green" : "empty";
+}
+
+export function buildRecord(run: Run): RunRecord {
+  const { project, plan, report } = run;
+  const path = (file: string) => relative(project.root, file).split(sep).join("/") || ".";
+  const what = { runner: plan.runner, cwd: path(run.cwd), shard: plan.shard, tier: null };
+  const files = (report?.files ?? [])
+    .map(({ file, ok, ms, tests, skipped }): FileRow => [path(file), ok ? "pass" : "fail", ms, tests, skipped])
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+  const sum = (column: 3 | 4) => files.reduce((total, row) => total + row[column], 0);
+  return {
+    v: 1,
+    id: run.id,
+    project: project.name,
+    tool: run.tool,
+    at: run.at.toISOString(),
+    ms: Math.round(run.ms),
+    verdict: run.verdict,
+    exit: run.exit,
+    signal: run.signal,
+    what: {
+      hash: digest(JSON.stringify([what, plan.args.map(blurred), plan.select.map(blurred)])),
+      ...what,
+      args: plan.args.map((word) => word.show),
+      select: plan.select.length > 5 ? `${plan.select.length} files` : plan.select.map((word) => word.show).join(" "),
+    },
+    key: null,
+    reusable: false,
+    why: null,
+    parts: { runtime: report?.runtime ?? null, os: `${platform()} ${arch()}` },
+    machine: {
+      name: hostname().split(".", 1)[0] ?? "",
+      cores: cpus().length,
+      load: platform() === "win32" ? null : run.load,
+      workers: plan.workers,
+    },
+    counts: report && { files: files.length, tests: sum(3), failed: report.failed.length, skipped: sum(4) },
+    files,
+    failed: (report?.failed ?? []).slice(0, 50).map(({ file, name }) => [path(file), name]),
+  };
+}
+
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** Two hidden values count as different, and nobody can guess a value from the hash. */
+const blurred = ({ show, raw }: Word) => (show === raw ? raw : [show, digest(raw).slice(0, 4)]);
+
+export const currentLoad = () => Math.round((loadavg()[0] ?? 0) * 100) / 100;

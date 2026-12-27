@@ -28,7 +28,7 @@ test("the command's exit code is the answer", (t) => {
 
 test("a command ended by a signal ends still-green by that signal", { skip: !posix }, (t) => {
   const w = world(t);
-  for (const signal of ["SIGTERM", "SIGKILL", "SIGINT"]) {
+  for (const signal of ["SIGTERM", "SIGKILL", "SIGINT", "SIGABRT"]) {
     const { code, signal: got } = w.wrapped([
       node,
       "-e",
@@ -37,8 +37,11 @@ test("a command ended by a signal ends still-green by that signal", { skip: !pos
     assert.deepEqual([code, got], [null, signal]);
   }
   assert.deepEqual(
-    w.records().map((record) => record.verdict),
-    ["stopped", "stopped", "stopped"],
+    w
+      .records()
+      .map((record) => `${record.signal} ${record.verdict}`)
+      .sort(),
+    ["SIGABRT red", "SIGINT stopped", "SIGKILL stopped", "SIGTERM stopped"],
   );
 });
 
@@ -58,7 +61,7 @@ const counter = `import { writeFileSync } from "node:fs";
     writeFileSync("count", signal + " " + count);
     if (count === 1) setTimeout(() => process.exit(9), 700);
   });
-  setTimeout(() => process.exit(1), 60000);
+  setTimeout(() => process.exit(1), 15000);
   writeFileSync(process.argv[2], "ready\\n");`;
 
 for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"] as const) {
@@ -129,12 +132,15 @@ for (const [name, options] of Object.entries({
     ...["--test-reporter=spec", "--test-reporter-destination=stdout"],
     ...["--test-reporter=./reporter.mjs", "--test-reporter-destination=stderr"],
   ],
+  "with coverage": ["--experimental-test-coverage"],
+  "under Node's permissions": ["--permission", "--allow-fs-read=./", "--allow-child-process"],
   "reporters Node refuses": ["--test-reporter=spec", "--test-reporter=dot"],
 })) {
   test(`the output stays the same: ${name}`, (t) => {
     const w = world(t, { ...suite, "reporter.mjs": reporter });
     for (const files of [["pass.test.mjs", "skipped.test.mjs"], Object.keys(suite)]) {
-      const command = [node, "--test", ...options, ...files];
+      // One file at a time: Node prints what a file writes at once, and its results when it is the file's turn.
+      const command = [node, "--test", "--test-concurrency=1", ...options, ...files];
       const [bare, wrapped] = [w.bare(command), w.wrapped(command)];
       assert.notEqual(bare.out + bare.err, "");
       assert.equal(untimed(wrapped.out), untimed(bare.out));
@@ -154,7 +160,7 @@ test("the output stays the same: reporters from NODE_OPTIONS", (t) => {
 
 test("the output stays the same: on a terminal", terminal, (t) => {
   const w = world(t, suite);
-  const command = [node, "--test", ...Object.keys(suite)];
+  const command = [node, "--test", "--test-concurrency=1", ...Object.keys(suite)];
   // A full terminal queue may take the same line end twice.
   const screen = (words: string[]) => w.bare(["python3", pty, ...words]).out.replace(/\r+\n/g, "\n");
   const bare = screen(command);
@@ -165,7 +171,7 @@ test("the output stays the same: on a terminal", terminal, (t) => {
 /** Our reporter is TypeScript here and JavaScript in the package; Node 22 warns about the first. */
 const withoutWarning = (text: string) =>
   untimed(text).replace(
-    /\(node:\d+\) ExperimentalWarning: Type Stripping[^\n]*\n\(Use `node --trace-warnings[^\n]*\n/g,
+    /\(node:N\) ExperimentalWarning: Type Stripping[^\n]*\n\(Use `node --trace-warnings[^\n]*\n/g,
     "",
   );
 

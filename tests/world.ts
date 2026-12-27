@@ -94,5 +94,5 @@ function recordFiles(folder: string): string[] {
     .map((name) => join(folder, name));
 }
 
-/** Durations differ from run to run; nothing else may. */
-export const untimed = (text: string) => text.replace(/(duration_ms[: ]+|\()\d+(\.\d+)?/g, "$1N");
+/** Durations and process numbers differ from run to run; nothing else may. */
+export const untimed = (text: string) => text.replace(/(duration_ms[: ]+|\(|\(node:)\d+(\.\d+)?/g, "$1N");

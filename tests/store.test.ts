@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import type { RunRecord } from "../src/record.ts";
 import { projectFolder, prune, readRecords, writeRecord } from "../src/store.ts";
@@ -56,13 +56,12 @@ test("only the user can read the records", { skip: !posix }, (t) => {
 });
 
 test("records live outside the checkout, each project in one folder", () => {
-  const home = { XDG_STATE_HOME: join("/", "state") };
-  const at = (project: string) => projectFolder(home, project, "/work");
-  assert.equal(at("app"), join("/", "state", "still-green", "app"));
-  assert.equal(at("@scope/app"), join("/", "state", "still-green", "scope-app"));
-  assert.equal(at("../../etc"), join("/", "state", "still-green", "-..-etc"));
-  assert.equal(at(".."), join("/", "state", "still-green", "project"));
-  assert.equal(projectFolder({ STILL_GREEN_DIR: "ci" }, "app", "/work"), join("/", "work", "ci", "app"));
+  const at = (project: string) => projectFolder({ XDG_STATE_HOME: "/state" }, project, "/work");
+  assert.equal(at("app"), resolve("/state/still-green/app"));
+  assert.equal(at("@scope/app"), resolve("/state/still-green/scope-app"));
+  assert.equal(at("../../etc"), resolve("/state/still-green/-..-etc"));
+  assert.equal(at(".."), resolve("/state/still-green/project"));
+  assert.equal(projectFolder({ STILL_GREEN_DIR: "ci" }, "app", "/work"), resolve("/work/ci/app"));
   assert.match(projectFolder({}, "app"), /[\\/]\.local[\\/]state[\\/]still-green[\\/]app$/);
 });
 

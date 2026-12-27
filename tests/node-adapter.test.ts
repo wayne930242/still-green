@@ -121,11 +121,9 @@ test("a runner that ends 0 without a report is no pass", (t) => {
 test("a run stopped after a failure knows the file that failed", { skip: !posix }, async (t) => {
   const w = world(t, {
     "fail.test.mjs": `${suite["fail.test.mjs"]}
-      import { writeFileSync } from "node:fs";
-      process.on("exit", () => writeFileSync("failed", ""));`,
-    "slow.test.mjs": `import test from "node:test"; test("slow", () => new Promise((r) => setTimeout(r, 60000)));`,
+      test("slow", () => new Promise((resolve) => setTimeout(resolve, 15000)));`,
   });
-  const command = [cli, node, "--test", "--test-concurrency=2"];
+  const command = [cli, node, "--test"];
   const child = spawn(node, command, { cwd: w.cwd, env: w.env, stdio: "ignore", detached: true });
   const ended = new Promise((resolve) => child.once("exit", resolve));
   const events = () => {
@@ -137,7 +135,7 @@ test("a run stopped after a failure knows the file that failed", { skip: !posix 
   child.kill("SIGTERM");
   await ended;
   assert.equal(w.record().verdict, "stopped");
-  assert.deepEqual(w.record().files.find(([path]) => path === "fail.test.mjs")?.[1], "fail");
+  assert.deepEqual(rows(w.record()), [["fail.test.mjs", "fail", 0, 0]]);
 });
 
 test("a watching runner leaves no record", { skip: !posix }, async (t) => {
