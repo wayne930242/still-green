@@ -86,7 +86,10 @@ const top: Record<Exclude<keyof Config, "tiers" | "small">, Check> = {
   budget: duration,
 };
 
-/** Refuses what it does not know and what has no effect: a misspelt `noReuse` would otherwise allow a reuse the project forbids. */
+/**
+ * Refuses what it does not know and what has no effect: a misspelt `noReuse` would otherwise allow a reuse the project
+ * forbids.
+ */
 function readConfig(file: string): Config {
   const config = asObject(JSON.parse(readFileSync(file, "utf8")), fileName);
   const { tiers = {}, small: limits = {}, ...rest } = config;

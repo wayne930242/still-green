@@ -105,11 +105,16 @@ test("a folder named large holds large files only", (t) => {
     "tests/e2e/c.test.mjs",
     "tests/e2e/deep/.x/d.test.mjs",
   ];
-  for (const folder of ["tests/e2e", "./tests/e2e/", "tests/*2e"]) {
+  for (const [folder, small] of [
+    ["tests/e2e", 2],
+    ["./tests/e2e/", 2],
+    ["tests/*2e", 2],
+    ["./", 0],
+  ] as const) {
     const tiers = { large: { files: [folder] } };
     const w = world(t, { "still-green.json": JSON.stringify({ v: 1, tiers }), ...files(...paths) });
     const tier = (name: string) => ran(w, ["--tier", name, node, "--test", ...paths]).paths;
-    assert.deepEqual([tier("small"), tier("large")], [paths.slice(0, 2), paths.slice(2)], folder);
+    assert.deepEqual([tier("small"), tier("large")], [paths.slice(0, small), paths.slice(small)], folder);
   }
 });
 

@@ -30,7 +30,7 @@ export interface Checkout {
   files: Map<string, Entry>;
   /** The files on disk that `git ls-files` does not list, and those it lists that are gone. */
   untracked: string[];
-  /** Those of its submodules. */
+  /** The files of its submodules, by their path from the root. */
   inner: string[];
   /** A file differs from the index. */
   dirty: boolean;

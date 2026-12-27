@@ -6,10 +6,11 @@ import { type Config, findProject } from "./config.ts";
 
 /** A test file is large when a glob of the config matches it or a folder it is in; every other file is small. */
 export function tierOf(path: string, config: Config | null): "small" | "large" {
-  const globs = (config?.tiers?.large?.files ?? []).map((glob) => glob.replace(/^(\.\/)+|\/+$/g, ""));
+  const globs = (config?.tiers?.large?.files ?? []).map((glob) => posix.normalize(glob).replace(/\/+$/, ""));
   const steps = path.split("/");
   const places = steps.map((_, at) => steps.slice(0, at + 1).join("/"));
-  return globs.some((glob) => places.some((place) => posix.matchesGlob(place, glob))) ? "large" : "small";
+  const holds = (glob: string) => glob === "." || places.some((place) => posix.matchesGlob(place, glob));
+  return globs.some(holds) ? "large" : "small";
 }
 
 export const tierNames = ["small", "large", "all"] as const;

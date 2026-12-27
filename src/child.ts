@@ -82,8 +82,8 @@ export function runChild(command: Command, onStart: () => void = () => {}): Prom
 }
 
 /**
- * Whether a signal came from Ctrl-C or Ctrl-\. A terminal sends it to its whole foreground group, so the child has it already,
- * and many runners take a second one as "drop everything".
+ * Whether a signal came from Ctrl-C or Ctrl-\. A terminal sends it to its whole foreground group, so the child has it
+ * already, and many runners take a second one as "drop everything".
  */
 function fromTerminal(): boolean {
   try {
