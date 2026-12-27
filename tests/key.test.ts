@@ -410,6 +410,34 @@ test("installed packages count: nested ones, npm's list, and those of a folder a
   changes(w, "npm's list", () => w.write("node_modules/.package-lock.json", "{}"));
 });
 
+test("what a generator or a build left in node_modules counts", (t) => {
+  const w = repo(t, { ".gitignore": "node_modules\n" });
+  const install = (folder: string, more: object = {}) =>
+    w.write(`${folder}/package.json`, JSON.stringify({ name: "dep", version: "1", ...more }));
+  install("node_modules/addon", { scripts: { install: "node build.js" } });
+  install("node_modules/@s/gyp");
+  w.write("node_modules/@s/gyp/binding.gyp", "{}");
+  const files = [
+    ["a generated client", "node_modules/.prisma/client/index.js", "2"],
+    ["one of a workspace", "packages/a/node_modules/.prisma/client/index.js", "2"],
+    ["one among pnpm's", "node_modules/.pnpm/client@1/node_modules/.prisma/client/index.js", "2"],
+    ["a folder that is no package", "node_modules/made/index.js", "2"],
+    ["a file beside the packages", "node_modules/made.js", "2"],
+    ["the size of a built file", "node_modules/addon/build/deep/addon.js", "22"],
+    ["an addon for another Node", "node_modules/addon/build/addon.node", "2"],
+    ["the same without a script", "node_modules/@s/gyp/build/addon.node", "2"],
+  ] as const;
+  for (const [, file] of files) w.write(file, "1");
+  for (const [what, file, text] of files) changes(w, what, () => w.write(file, text));
+  changes(w, "a built file that is gone", () => rmSync(join(w.cwd, "node_modules/addon/build/deep/addon.js")));
+
+  const first = clean(w).hash;
+  for (const name of [".bin/tool", ".cache/x", ".vite/x"]) w.write(`node_modules/${name}`, "1");
+  assert.equal(clean(w).hash, first);
+  symlinkSync(w.temp, join(w.cwd, "node_modules", ".prisma", "out"), "junction");
+  assert.match(look(w).faults.join(), /link node_modules\/\.prisma\/out leaves the checkout/);
+});
+
 /** The variables of two pi sessions on one machine, by their real names. */
 const session = (n: string) =>
   Object.fromEntries(
