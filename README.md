@@ -81,7 +81,7 @@ In doubt the command runs. That is so when
 - `NODE_OPTIONS` holds a quote;
 - a path in `noReuse`, or a plain path in `tiers.large.files`, matches nothing;
 - the run asks for more than an answer, such as coverage (also when a tool such as `c8` stands before still-green) or a report for a machine;
-- still-green knows only the exit code of the runner.
+- still-green knows only the exit code of the runner ([supported runners](#supported-runners)).
 
 To see connections, still-green loads [`preload/connect.cjs`](preload/connect.cjs) into each test process of a project that reuses.
 It only watches.
@@ -138,13 +138,40 @@ A record never holds output, error messages, environment values, or the value of
 It does hold the names of failed tests, and the names of environment variables with four digits of a hash each.
 A failure also leaves a mark on its inputs in `red/`, which stays longer than the records.
 
-| Runner | What is recorded |
-|---|---|
-| `node --test`, Node 22 or newer | Result, time and number of tests per file, and the failed tests |
-| Any other command | Exit code and time |
+[Supported runners](#supported-runners) says what a record holds for each runner.
+A run with `--watch` leaves no record.
+
+## Supported runners
+
+Any command can stand behind still-green. How much it does depends on the runner:
+
+| Runner | Recorded | Reuse of a whole run | Tiers | Reuse per test file |
+|---|---|---|---|---|
+| `node --test`, Node 22 or newer | Result, time and number of tests per file, and the failed tests | Yes | Yes | No |
+| Vitest | Exit code and time | No | No | Next, first by a trial of [testcache](https://github.com/chsotelo/testcache) |
+| Any other command | Exit code and time | No | No | No |
 
 When `node --test` runs with `--permission` or a Node config file, still-green records only its exit code and time.
-A run with `--watch` leaves no record.
+
+**Reuse per test file** needs to know which files a test used.
+still-green does not know that yet, so it compares the whole checkout.
+Other tools answer it for one runner each, in one of two ways: they record what a test executed, or they follow the imports in the code.
+The second way misses what no import shows, such as a data file or a module chosen at run time.
+
+| Runner | Existing answer | How it knows |
+|---|---|---|
+| Vitest | [testcache](https://github.com/chsotelo/testcache) | Records what each file executed and read |
+| Vitest | `vitest related`, `--changed` | Imports |
+| Jest | `--findRelatedTests`, `--onlyChanged` | Imports |
+| `bun test` | `--changed` | Imports |
+| Playwright | `--only-changed` | Imports of the test files, not the app under test |
+| pytest | [pytest-testmon](https://github.com/tarpas/pytest-testmon) | Records what each test executed |
+| Go | `go test`, built in | The package and its imports, plus files and variables the test read |
+| .NET | [TestDetta](https://github.com/selcukgural/TestDetta) | Records coverage per test class |
+| .NET | [dotnet-tia](https://github.com/SebHenn/dotnet-tia) | References in the code |
+
+We have not tried these with still-green.
+A runner moves into the first table when an adapter in [`src/adapters`](src/adapters) reports its results per file and a test proves that a change which breaks a test is never answered from a record.
 
 ## Configuration
 
