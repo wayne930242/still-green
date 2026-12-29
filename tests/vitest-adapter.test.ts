@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
+import { readReport } from "../src/events.ts";
+import { which } from "../src/which.ts";
 import { node, repo } from "./repo.ts";
 import { posix } from "./world.ts";
 
@@ -96,11 +98,7 @@ for (const major of [3, 4])
       assert.equal(lookup(...args), 75);
       w.write("setup.js", "globalThis.answer = 42");
     });
-    await t.test("package runners resolve the project version; other modes stay plain", () => {
-      for (const prefix of [["npx"], ["bunx"], ["pnpm", "exec"]]) {
-        const result = w.wrapped(["why", ...prefix, "vitest", "run", "good.test.js"]);
-        assert.doesNotMatch(result.out, /only its exit code/);
-      }
+    await t.test("other modes stay plain", () => {
       for (const words of [
         ["watch"],
         ["list"],
@@ -185,5 +183,248 @@ for (const major of [3, 4])
       assert.match(result.err, /broken config/);
       assert.equal(w.last().what.runner, "vitest");
       assert.equal(w.last().counts?.files, 0);
+    });
+  });
+
+test("a stopped Vitest report keeps failures with their project, including unfinished files", (t) => {
+  const w = repo(t);
+  const path = join(w.temp, "events");
+  const file = "bad.test.js";
+  const events = [
+    { t: "module", file, project: "one", ok: false, tests: 1, skipped: 0, ms: 5 },
+    ...["one", "two"].map((project) => ({ t: "failed", file, project, name: "bad" })),
+  ];
+  writeFileSync(path, events.map((event) => JSON.stringify(event)).join("\n"));
+  const report = readReport(path);
+  assert.deepEqual(
+    report.files.map((row) => row.project),
+    ["one", "two"],
+  );
+  assert.deepEqual(
+    report.failed.map((row) => row.project),
+    ["one", "two"],
+  );
+});
+
+for (const major of [3, 4])
+  test(`Vitest ${major} regressions`, async (t) => {
+    const w = fixture(t, major);
+    const plain = `import { test } from 'vitest'; test('ok', () => {})`;
+    w.write("a.test.js", plain);
+    w.write("b.test.js", plain);
+    const configure = (test = "", vite = "") =>
+      w.write("vitest.config.js", `export default { ${vite} test: { ${test} } }`);
+    const lookup = (...args: string[]) => w.wrapped(["--reuse-only", "vitest", "run", ...args]).code;
+    const pass = (...args: string[]) => {
+      const result = w.run(...args);
+      assert.equal(result.code, 0, result.out + result.err);
+      return w.last();
+    };
+    await t.test("shards have separate keys but add up to one gate", () => {
+      configure();
+      const first = pass("a.test.js", "b.test.js", "--shard=1/2");
+      const second = pass("a.test.js", "b.test.js", "--shard", "2/2");
+      assert.notEqual(first.key, second.key);
+      assert.equal(lookup("a.test.js", "b.test.js"), 75);
+      const { gate } = JSON.parse(w.wrapped(["report", "--json"]).out);
+      assert.equal(gate.runs, 2);
+      assert.equal(gate.totalMs, first.ms + second.ms);
+    });
+    for (const pool of ["forks", "threads"]) {
+      await t.test(`network in ${pool} reaches the record`, () => {
+        configure(`projects: [{ test: { name: 'p', pool: '${pool}' } }]`);
+        w.write(
+          "net.test.js",
+          `import { test } from 'vitest'; import { connect } from 'node:net';
+          test('connect', () => { connect(9, '192.0.2.1').on('error', () => {}).destroy() })`,
+        );
+        const row = pass("net.test.js");
+        assert.match(row.why ?? "", /net.test.js reached another machine/);
+        assert.equal(lookup("net.test.js"), 75);
+      });
+    }
+    const outside = (name: string) => JSON.stringify(join(w.temp, name));
+    for (const [name, value, source] of [
+      ["envDir", outside(""), ""],
+      [
+        "runner",
+        outside("runner.mjs"),
+        `export { VitestTestRunner as default } from '../app/node_modules/vitest/dist/runners.js'`,
+      ],
+      [
+        "environment",
+        outside("environment.mjs"),
+        `export default { name:'x', transformMode:'ssr', viteEnvironment:'ssr', setup(){ return { teardown(){} } } }`,
+      ],
+      [
+        "snapshotSerializers",
+        `[${outside("snapshotSerializers.mjs")}]`,
+        `export default { test: () => false, serialize: () => '' }`,
+      ],
+      ["diff", outside("diff.mjs"), `export default {}`],
+    ] as const) {
+      await t.test(`outside ${name} requires a run`, () => {
+        if (source) writeFileSync(join(w.temp, `${name}.mjs`), source);
+        if (name === "envDir") configure("", `envDir: ${value},`);
+        else configure(`${name}: ${value}`);
+        const row = pass("a.test.js");
+        assert.equal(row.reusable, false);
+        assert.ok(row.why?.includes(w.temp), row.why ?? "");
+      });
+    }
+    await t.test("a custom pool cannot prove worker coverage", () => {
+      configure(
+        `pool: ${major === 3 ? outside("pool.mjs") : "{ name: 'custom', createPoolWorker() {} }"}, projects: [{ test: { name: 'p', pool: 'forks' } }]`,
+      );
+      assert.match(pass("a.test.js").why ?? "", /pool/i);
+    });
+    if (major === 3)
+      await t.test("a workspace file can import untracked configuration", () => {
+        configure();
+        w.write("vitest.workspace.js", `import '../temp/ws.mjs'; export default [{ test: { name:'p' } }]`);
+        writeFileSync(join(w.temp, "ws.mjs"), "export default {}");
+        try {
+          assert.match(pass("a.test.js").why ?? "", /workspace/);
+        } finally {
+          rmSync(join(w.cwd, "vitest.workspace.js"));
+        }
+      });
+    for (const [name, sequence] of [
+      ["shuffle", "shuffle: { tests: true }"],
+      ["sequencer", "sequencer: class Custom extends BaseSequencer {}"],
+    ]) {
+      await t.test(`project ${name} requires a run`, () => {
+        w.write(
+          "vitest.config.js",
+          `import { BaseSequencer } from 'vitest/node';
+          export default { test: { projects: [{ test: { name: 'p', sequence: { ${sequence} } } }] } }`,
+        );
+        assert.match(pass("a.test.js").why ?? "", /shuffl|sequenc/i);
+      });
+    }
+    await t.test("stopped after the first failed case, before its module ended", { skip: !posix }, () => {
+      configure(`name: 'one', reporters: process.argv.includes('stop.test.js') ? [{
+        onTestCaseResult(test) { if (test.result().state === 'failed') setImmediate(() => process.kill(process.ppid, 'SIGTERM')) }
+      }] : ['dot']`);
+      w.write(
+        "stop.test.js",
+        `import { test } from 'vitest'; test('first', () => { throw Error('bad') });
+        test('second', () => new Promise(() => {}))`,
+      );
+      pass("a.test.js");
+      assert.equal(lookup("a.test.js"), 0);
+      const stopped = w.run("stop.test.js");
+      assert.equal(w.last().verdict, "stopped", stopped.err);
+      assert.deepEqual(w.last().failed, [["stop.test.js", "first"]]);
+      assert.equal(w.last().files[0]?.[5], "one");
+      assert.equal(lookup("a.test.js"), 75);
+    });
+    for (const prefix of [["npx"], ["bunx"], ["pnpm", "exec"]]) {
+      const runner = prefix[0] ?? "";
+      await t.test(`real ${runner} keeps the package runner environment`, { skip: !which(runner, w) }, () => {
+        configure();
+        const bin = join(w.cwd, "node_modules", ".bin");
+        const env = {
+          PATH: w.env.PATH?.split(delimiter)
+            .filter((p) => p !== bin)
+            .join(delimiter),
+          npm_config_offline: "true",
+        };
+        writeFileSync(join(bin, posix ? "sg-tool" : "sg-tool.cmd"), posix ? "#!/bin/sh\necho hi\n" : "@echo hi\r\n", {
+          mode: 0o755,
+        });
+        w.write(
+          "runner.test.js",
+          `import { test, expect } from 'vitest'; import { execSync } from 'node:child_process';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          test('package environment', () => {
+            expect(execSync('sg-tool', { encoding:'utf8' }).trim()).toBe('hi');
+            const path = process.env.COUNT + '/runner.json';
+            const actual = JSON.stringify(['PATH', 'npm_command', 'npm_execpath', 'npm_lifecycle_event', 'npm_package_json', 'INIT_CWD'].map(k => process.env[k]));
+            if (process.env.STILL_GREEN_RUN) expect(actual).toBe(readFileSync(path, 'utf8'));
+            else writeFileSync(path, actual);
+          })`,
+        );
+        const args = [...prefix, "vitest", "run", "runner.test.js"];
+        const bare = w.wrapped(args, { env: { ...env, STILL_GREEN: "off" } });
+        assert.equal(bare.code, 0, bare.out + bare.err);
+        const result = w.wrapped(args, { env });
+        assert.equal(result.code, 0, result.out + result.err);
+        assert.equal(w.last().counts?.tests, 1);
+      });
+    }
+    for (const flag of ["--no-isolate=true", ...(major === 4 ? ["--minWorkers=1", "--min-workers=1"] : [])]) {
+      await t.test(`CLI rejection of ${flag}`, () => {
+        configure();
+        const bare = w.bare([node, w.cli, "run", "a.test.js", flag]);
+        assert.notEqual(bare.code, 0);
+        assert.equal(w.run("a.test.js", flag).code, bare.code);
+        assert.equal(w.last().reusable, false);
+      });
+    }
+    await t.test("word order distinguishes a filter from a value of silent", () => {
+      configure("name: 'order'");
+      pass("a.test.js", "--silent");
+      assert.equal(lookup("a.test.js", "--silent"), 0);
+      assert.equal(lookup("--silent", "a.test.js"), 75);
+    });
+    await t.test("a module that fails to load has a failed row", () => {
+      configure("name: 'broken'");
+      w.write("load.test.js", `import './missing.js'`);
+      assert.equal(w.run("a.test.js", "load.test.js").code, 1);
+      const row = w.last();
+      assert.deepEqual(
+        row.files.map(([file, status, , , , project]) => [file, status, project]),
+        [
+          ["a.test.js", "pass", "broken"],
+          ["load.test.js", "fail", "broken"],
+        ],
+      );
+      assert.deepEqual(row.failed, [["load.test.js", ""]]);
+    });
+    await t.test("a flaky retry does not prove a pass", () => {
+      configure();
+      w.write(
+        "retry.test.js",
+        `import { test } from 'vitest'; let n = 0; test('retry', { retry: 1 }, () => { if (!n++) throw Error('first') })`,
+      );
+      const row = pass("retry.test.js");
+      assert.match(row.why ?? "", /retr|flaky/i);
+      assert.equal(lookup("retry.test.js"), 75);
+    });
+    await t.test("teardown failure keeps Vitest's exit but cannot be reused", () => {
+      configure("globalSetup: ['./teardown.js']");
+      w.write("teardown.js", `export function teardown() { throw Error('broken teardown') }`);
+      const bare = w.bare([node, w.cli, "run", "a.test.js"]);
+      const result = w.run("a.test.js");
+      assert.equal(result.code, bare.code);
+      assert.match(result.err, /broken teardown/);
+      assert.equal(w.last().reusable, false);
+    });
+    await t.test("an empty selection does not invalidate a different pass", () => {
+      configure("name: 'empty'");
+      pass("a.test.js");
+      assert.equal(lookup("a.test.js"), 0);
+      assert.equal(w.run("missing.test.js").code, 1);
+      assert.equal(w.last().reusable, false);
+      assert.equal(lookup("a.test.js"), 0);
+    });
+    await t.test("the refusal names the external alias", () => {
+      configure("", `resolve: { alias: { outside: ${outside("other")} } },`);
+      const row = pass("a.test.js");
+      assert.ok(row.why?.includes(join(w.temp, "other")), row.why ?? "");
+    });
+    await t.test("direct pnpm shim beside an unresolved package link", { skip: !posix }, () => {
+      configure();
+      const modules = join(w.cwd, "node_modules");
+      const entry = join(modules, "vitest");
+      const store = join(modules, ".pnpm", "vitest", "node_modules", "vitest");
+      mkdirSync(join(store, ".."), { recursive: true });
+      renameSync(entry, store);
+      symlinkSync(store, entry, "dir");
+      const shim = join(modules, ".bin", "vitest");
+      rmSync(shim);
+      writeFileSync(shim, `#!/bin/sh\nexec node "${w.cli}" "$@"\n`, { mode: 0o755 });
+      assert.equal(pass("a.test.js").counts?.tests, 1);
     });
   });
