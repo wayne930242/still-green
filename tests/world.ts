@@ -72,6 +72,8 @@ export function world(t: TestContext, files: Record<string, string> = {}) {
       env: { ...env, ...more.env },
       input: more.input ?? "",
       encoding: "utf8",
+      // Far more than any command here needs: one that hangs ends, and its test fails.
+      timeout: 120_000,
     });
     if (error) throw error;
     return { code: status, signal, out: stdout, err: stderr };

@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { delimiter, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import { readReport } from "../src/events.ts";
 import { variable, which } from "../src/which.ts";
@@ -13,6 +24,21 @@ const config = `export default { test: { reporters: ['dot'], projects: ['one', '
 })) } }`;
 const good = `import { test, expect } from 'vitest';
   test('first', () => expect(globalThis.answer).toBe(42)); test.skip('later', () => {});`;
+
+/**
+ * Ends a worker at once when its Vitest is gone, and after `limit` ms in any case. An orphan otherwise sends to a closed
+ * channel for ever and fills the memory. The limit has a thread of its own, since a worker in such a loop runs no timer.
+ */
+const leash = (limit: number) => `
+import { Worker as Leash } from "node:worker_threads";
+process.once("disconnect", () => process.kill(process.pid, "SIGKILL"));
+new Leash("setTimeout(() => process.kill(process.pid, 'SIGKILL'), ${limit})", { eval: true, execArgv: [] }).unref();
+`;
+
+test("the limit of a fixture's worker ends it even in an endless loop", (t) => {
+  const { code } = repo(t).bare([node, "--input-type=module", "-e", `${leash(300)} for (;;) {}`]);
+  assert.notEqual(code, 0);
+});
 
 function fixture(t: TestContext, major: number) {
   const w = repo(t, {
@@ -35,6 +61,8 @@ function fixture(t: TestContext, major: number) {
       ),
   });
   renameSync(join(modules, `vitest${major}`), join(modules, "vitest"));
+  for (const worker of major === 3 ? ["worker.js"] : ["workers/forks.js", "workers/threads.js"])
+    appendFileSync(join(modules, "vitest", "dist", worker), leash(20_000));
   const bin = join(modules, ".bin");
   mkdirSync(bin);
   const cli = join(modules, "vitest", "vitest.mjs");
@@ -207,6 +235,20 @@ test("a stopped Vitest report keeps failures with their project, including unfin
   );
 });
 
+/** Whether a process ends by itself within some seconds. It never stays. */
+async function gone(pid: number) {
+  for (let i = 0; i < 60; i++) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+    await wait(50);
+  }
+  process.kill(pid, "SIGKILL");
+  return false;
+}
+
 for (const major of [3, 4])
   test(`Vitest ${major} regressions`, async (t) => {
     const w = fixture(t, major);
@@ -318,23 +360,37 @@ for (const major of [3, 4])
         assert.match(pass("a.test.js").why ?? "", /shuffl|sequenc/i);
       });
     }
-    await t.test("stopped after the first failed case, before its module ended", { skip: !posix }, () => {
-      configure(`name: 'one', reporters: process.argv.includes('stop.test.js') ? [{
-        onTestCaseResult(test) { if (test.result().state === 'failed') setImmediate(() => process.kill(process.ppid, 'SIGTERM')) }
-      }] : ['dot']`);
-      w.write(
-        "stop.test.js",
-        `import { test } from 'vitest'; test('first', () => { throw Error('bad') });
-        test('second', () => new Promise(() => {}))`,
-      );
-      pass("a.test.js");
-      assert.equal(lookup("a.test.js"), 0);
-      const stopped = w.run("stop.test.js");
-      assert.equal(w.last().verdict, "stopped", stopped.err);
-      assert.deepEqual(w.last().failed, [["stop.test.js", "first"]]);
-      assert.equal(w.last().files[0]?.[5], "one");
-      assert.equal(lookup("a.test.js"), 75);
-    });
+    const never = "() => new Promise(() => {})";
+    for (const [name, body, failed] of [
+      ["the first failed case", `test('first', bad); test('second', ${never})`, "first"],
+    ] as const) {
+      await t.test(`stopped after ${name}, before its module ended`, { skip: !posix }, async () => {
+        w.write(
+          "vitest.config.js",
+          `const stop = (state) => { if (state === 'failed') setImmediate(() => process.kill(process.ppid, 'SIGTERM')) };
+          export default { test: { name: 'one', reporters: process.argv.includes('stop.test.js') ? [{
+            onTestCaseResult: (test) => stop(test.result().state),
+            onTestSuiteResult: (suite) => stop(suite.state()),
+            onHookStart: ({ name, entity }) => { if (name === 'afterAll') stop(entity.state()) },
+          }] : ['dot'] } }`,
+        );
+        w.write(
+          "stop.test.js",
+          `import { writeFileSync } from 'node:fs'; import { test, describe, beforeAll, afterAll } from 'vitest';
+          writeFileSync(process.env.COUNT + '/worker', String(process.pid));
+          const bad = () => { throw Error('bad') };
+          ${body}`,
+        );
+        pass("a.test.js");
+        assert.equal(lookup("a.test.js"), 0);
+        const stopped = w.run("stop.test.js");
+        assert.ok(await gone(Number(readFileSync(join(w.temp, "worker"), "utf8"))), "the worker outlived its Vitest");
+        assert.equal(w.last().verdict, "stopped", stopped.err);
+        assert.deepEqual(w.last().failed, [["stop.test.js", failed]]);
+        assert.equal(w.last().files[0]?.[5], "one");
+        assert.equal(lookup("a.test.js"), 75);
+      });
+    }
     for (const prefix of [["npx"], ["bunx"], ["pnpm", "exec"]]) {
       const runner = prefix[0] ?? "";
       await t.test(`real ${runner} keeps the package runner environment`, { skip: !which(runner, w) }, () => {
