@@ -360,9 +360,69 @@ for (const major of [3, 4])
         assert.match(pass("a.test.js").why ?? "", /shuffl|sequenc/i);
       });
     }
+    for (const [name, suite] of [
+      ["describe.shuffle", `describe.shuffle('s', cases)`],
+      ["the shuffle option", `describe('s', { shuffle: true }, cases)`],
+      ["a nested shuffle", `describe('outer', () => { describe.shuffle('s', cases) })`],
+    ]) {
+      await t.test(`${name} in a file requires a run`, () => {
+        configure();
+        w.write(
+          "shuffle.test.js",
+          `import { test, describe } from 'vitest'; const cases = () => { test('a', () => {}); test('b', () => {}) }; ${suite}`,
+        );
+        assert.match(pass("shuffle.test.js").why ?? "", /shuffl/i);
+        assert.equal(lookup("shuffle.test.js"), 75);
+      });
+    }
+    const closed = ["--permission", "--allow-fs-read=*", "--allow-worker", "--allow-addons"];
+    const words = JSON.stringify(closed);
+    const workers = major === 3 ? `poolOptions: { forks: { execArgv: ${words} } }` : `execArgv: ${words}`;
+    for (const [name, test, first = ""] of [
+      ["the worker arguments", workers],
+      ["a project's worker arguments", `projects: [{ test: { name: 'p', ${workers} } }]`],
+      ["the workers' NODE_OPTIONS", `env: { NODE_OPTIONS: '${closed.join(" ")}' }`],
+      ["NODE_OPTIONS set by the config", "", `process.env.NODE_OPTIONS = '${closed.join(" ")}';`],
+    ] as const) {
+      await t.test(`--permission in ${name} requires a run`, () => {
+        w.write("vitest.config.js", `${first} export default { test: { ${test} } }`);
+        assert.match(pass("a.test.js").why ?? "", /--permission/);
+        assert.equal(lookup("a.test.js"), 75);
+      });
+    }
+    await t.test("a failed hook is named once, by its own suite", () => {
+      configure();
+      w.write(
+        "hook.test.js",
+        `import { test, describe, beforeAll } from 'vitest'; describe('outer', () => {
+          describe('s', () => { beforeAll(() => { throw Error('bad') }); test('t', () => {}) }) })`,
+      );
+      assert.equal(w.run("hook.test.js").code, 1);
+      assert.deepEqual(w.last().failed, [["hook.test.js", "outer > s"]]);
+    });
     const never = "() => new Promise(() => {})";
     for (const [name, body, failed] of [
       ["the first failed case", `test('first', bad); test('second', ${never})`, "first"],
+      [
+        "a failed beforeAll",
+        `describe('s', () => { beforeAll(bad); test('t', () => {}) }); test('second', ${never})`,
+        "s",
+      ],
+      [
+        "a failed afterAll",
+        `describe('s', () => { afterAll(bad); test('t', () => {}) }); test('second', ${never})`,
+        "s",
+      ],
+      [
+        "a failed beforeAll, in the afterAll of its suite",
+        `describe('s', () => { beforeAll(bad); afterAll(${never}); test('t', () => {}) })`,
+        "s",
+      ],
+      [
+        "a failed beforeAll of the file, in its afterAll",
+        `beforeAll(bad); afterAll(${never}); test('t', () => {})`,
+        "",
+      ],
     ] as const) {
       await t.test(`stopped after ${name}, before its module ended`, { skip: !posix }, async () => {
         w.write(
@@ -425,6 +485,15 @@ for (const major of [3, 4])
         assert.equal(w.last().counts?.tests, 1);
       });
     }
+    await t.test("npm's node-options in place of ours are named", { skip: !which("npx", w) }, () => {
+      configure();
+      w.write(".npmrc", "node-options=--no-warnings\noffline=true\n");
+      const result = w.wrapped(["npx", "vitest", "run", "a.test.js"]);
+      rmSync(join(w.cwd, ".npmrc"));
+      assert.equal(result.code, 0, result.out + result.err);
+      assert.equal(w.last().verdict, "partial");
+      assert.match(result.err, /node-options/);
+    });
     for (const flag of ["--no-isolate=true", ...(major === 4 ? ["--minWorkers=1", "--min-workers=1"] : [])]) {
       await t.test(`CLI rejection of ${flag}`, () => {
         configure();
