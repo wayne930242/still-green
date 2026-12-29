@@ -474,7 +474,8 @@ for (const major of [3, 4])
           const stopped = w.wrapped(["--fresh", "again", "vitest", "run", "ordered.test.js"]);
           rmSync(order);
           assert.ok(await gone(Number(readFileSync(worker, "utf8"))), "the worker outlived its Vitest");
-          assert.equal(stopped.signal, signal, stopped.err);
+          // Vitest answers SIGTERM with an exit code of its own.
+          assert.notEqual(stopped.code, 0, stopped.err);
           assert.equal(lookup("ordered.test.js"), 75);
           assert.match(w.wrapped(["why", "vitest", "run", "ordered.test.js"]).out, /not reusable: it .*stopped/);
           assert.equal(w.last().verdict, "stopped");
