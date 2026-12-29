@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Adapter, type Plan, scratchFile } from "./adapter.ts";
 import { other } from "./adapters/other.ts";
@@ -80,9 +80,12 @@ export async function run(command: Command, options: Options, adapters: Adapter[
   const verdict = verdictOf(ended, report);
   if (exit === 126 && nothing !== null) say(`no test ran: ${nothing}. Exit 126; --allow-empty keeps 0`);
   else if (verdict === "empty") say("no test ran, so this run counts as empty, not as a pass");
-  else if (verdict === "partial")
-    say("the runner ended 0 without a whole report, so this run does not count as a pass");
-  else if (verdict === "red" && ended.code === 0) say("the runner ended 0 although a file failed");
+  else if (verdict === "partial") {
+    // npm and pnpm put their own setting in the place of NODE_OPTIONS, and with it goes the hook that loads our reporter.
+    const replaced = plan.vitestEntry && !report?.runtime && /^(npx|pnpm)(\.|$)/i.test(basename(command.argv[0] ?? ""));
+    const cause = replaced ? "; a `node-options` setting of npm or pnpm has likely replaced NODE_OPTIONS" : "";
+    say(`the runner ended 0 without a whole report, so this run does not count as a pass${cause}`);
+  } else if (verdict === "red" && ended.code === 0) say("the runner ended 0 although a file failed");
 
   attempt("this run is not recorded", () => {
     const seen = { verdict, exit, signal: ended.signal, ms, load: [load, currentLoad()] as [number, number], report };
