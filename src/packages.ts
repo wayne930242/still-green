@@ -11,7 +11,7 @@ const lists = [".package-lock.json", ".yarn-integrity", ".yarn-state.yml", "lock
 const holders = /^(@.*|\.pnpm|\.bun|\.store)$/;
 
 /** Links to the packages' programs, and what tools keep to be faster. */
-const passedOver = [".bin", ".cache", ".vite"];
+const passedOver = [".bin", ".cache", ".vite", ".vitest", ".vite-temp"];
 
 /**
  * The installed packages, nested ones too, in the checkout's `node_modules` folders and in those Node searches above it:

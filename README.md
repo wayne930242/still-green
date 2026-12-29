@@ -139,7 +139,7 @@ It does hold the names of failed tests, and the names of environment variables w
 A failure also leaves a mark on its inputs in `red/`, which stays longer than the records.
 
 [Supported runners](#supported-runners) says what a record holds for each runner.
-A run with `--watch` leaves no record.
+A `node --test` run with `--watch` leaves no record.
 
 ## Supported runners
 
@@ -148,10 +148,15 @@ Any command can stand behind still-green. How much it does depends on the runner
 | Runner | Recorded | Reuse of a whole run | Tiers | Reuse per test file |
 |---|---|---|---|---|
 | `node --test`, Node 22 or newer | Result, time and number of tests per file, and the failed tests | Yes | Yes | No |
-| Vitest | Exit code and time | No | No | Next, first by a trial of [testcache](https://github.com/chsotelo/testcache) |
+| `vitest run`, Vitest 3.2 through 4 | Project, result, time and test counts per file, and the failed tests | Yes | No | No |
 | Any other command | Exit code and time | No | No | No |
 
 When `node --test` runs with `--permission` or a Node config file, still-green records only its exit code and time.
+
+Use the project's own `vitest run`, directly or through `npx`, `bunx` or `pnpm exec`.
+Other versions, watch, UI, browser, standalone, bench and list commands give only the exit code and time.
+The key covers config, setup files and snapshots in the checkout; external aliases, snapshot writes, coverage, machine reports, `--changed`, `related` and unreadable selections require a run.
+Vitest caches in `node_modules/.vite` and ignored `.vitest` directories do not count; declare a custom `cacheDir` in `outputs` only if tests never read it.
 
 **Reuse per test file** needs to know which files a test used.
 still-green does not know that yet, so it compares the whole checkout.

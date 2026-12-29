@@ -10,7 +10,10 @@ export type Event =
   /** `skipped` counts every test that decided nothing: skipped and todo. */
   | { t: "tests"; file: string; tests: number; skipped: number }
   /** A failed test, or with an empty name the file itself. */
-  | { t: "failed"; file: string; name: string }
+  | { t: "failed"; file: string; name: string; project?: string }
+  | ({ t: "module" } & FileReport)
+  | { t: "input"; path: string; directory: boolean }
+  | { t: "refuse"; why: string }
   /** A test process connected to another machine. */
   | { t: "network"; file: string }
   | { t: "end" };
@@ -36,6 +39,8 @@ export function eventWriter(path = process.env[eventsVariable]): (event: Event) 
 
 export interface FileReport {
   file: string;
+  project?: string;
+  matched?: boolean;
   ok: boolean;
   ms: number;
   tests: number;
@@ -45,7 +50,9 @@ export interface FileReport {
 export interface Report {
   runtime: string | null;
   files: FileReport[];
-  failed: { file: string; name: string }[];
+  failed: { file: string; name: string; project?: string }[];
+  inputs?: { path: string; directory: boolean }[];
+  refusal?: string;
   /** Files seen reaching another machine. */
   reached: string[];
   /** The runner reported to its end. */
@@ -61,16 +68,22 @@ export function readReport(path: string): Report {
     if (event.t === "run") report.runtime = event.runtime;
     else if (event.t === "file")
       files.set(event.file, { file: event.file, ok: event.ok, ms: event.ms, tests: 0, skipped: 0 });
+    else if (event.t === "module") files.set(JSON.stringify([event.project, event.file]), event);
+    else if (event.t === "input") {
+      report.inputs ??= [];
+      report.inputs.push(event);
+    } else if (event.t === "refuse") report.refusal ??= event.why;
     else if (event.t === "tests") counts.set(event.file, { tests: event.tests, skipped: event.skipped });
     else if (event.t === "failed") report.failed.push({ file: event.file, name: event.name });
     else if (event.t === "network") report.reached.push(event.file);
     else if (event.t === "end") report.complete = true;
   }
-  for (const { file } of report.failed) {
-    const row = files.get(file);
+  for (const { file, project } of report.failed) {
+    const key = project === undefined ? file : JSON.stringify([project, file]);
+    const row = files.get(key);
     if (row) row.ok = false;
     // A run that was stopped may know of a failure in a file that never ended.
-    else if (!report.complete) files.set(file, { file, ok: false, ms: 0, tests: 0, skipped: 0 });
+    else if (!report.complete) files.set(key, { file, ok: false, ms: 0, tests: 0, skipped: 0 });
   }
   report.files = [...files.values()].map((row) => ({ ...row, ...counts.get(row.file) }));
   return report;

@@ -52,8 +52,19 @@ function ask({ command, tier, plan, project }: Subject): Question | null {
     // On a terminal Node colours its test processes, and so what they start may write something else.
     const shown = [isatty(1), isatty(2)];
     const place = pathIn(project, command.cwd);
-    const key = digest([inputs.hash, plan.runner, place, plan.shard, args, select, chosen, shown]);
+    const key = digest([
+      inputs.hash,
+      plan.runner,
+      place,
+      plan.shard,
+      args,
+      select,
+      chosen,
+      shown,
+      ...(plan.version ? [plan.version] : []),
+    ]);
     const faults = [...tierFaults(tier), ...inputs.faults, ...wordFaults(command, plan, inputs)];
+    if (plan.fault) faults.push(plan.fault);
     return { inputs, key, faults, hold };
   } catch (error) {
     return unknown(error instanceof Error ? error.message : String(error));
@@ -203,7 +214,14 @@ function refusal(
   if (faults[0] !== undefined) return faults[0];
   if (verdict !== "green") return `it ended ${verdict}`;
   if (report === null) return "still-green sees only its exit code";
+  if (report.refusal) return report.refusal;
   const show = (file: string) => (file === "" ? "a test" : pathIn(project, file));
+  for (const { path, directory } of report.inputs ?? []) {
+    const real = existsSync(path) ? realpathSync.native(path) : path;
+    if (!inputs || !within(inputs.root, real)) return "a Vitest input leads outside the checkout";
+    if (!directory && !inputs.has(real) && !real.split(/[\\/]/).includes("node_modules"))
+      return `${show(path)} is neither in git nor an input`;
+  }
   // A file that ends itself midway passes like this.
   const silent = report.files.find((file) => file.tests === 0);
   if (silent) return `${show(silent.file)} ran no test`;

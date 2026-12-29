@@ -21,7 +21,7 @@ export interface Ignored {
 }
 
 /** Left behind by the system and by tools, and read by no test. */
-const harmless = /^(\.DS_Store|Thumbs\.db|__pycache__|\.(pytest|mypy|ruff)_cache|\.eslintcache)$/;
+const harmless = /^(\.DS_Store|Thumbs\.db|__pycache__|\.(pytest|mypy|ruff)_cache|\.eslintcache|\.vitest)$/;
 
 /** The existing paths each entry of the config stands for. */
 export const matching = (root: string, entries: string[] = []) =>

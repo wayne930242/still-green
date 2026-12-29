@@ -3,12 +3,13 @@ import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import type { RunRecord } from "../src/record.ts";
 import { cli, posix, suite, world } from "./world.ts";
 
 const node = process.execPath;
 
 /** Rows without their time: path, result, tests, skipped. */
-const rows = (record: { files: [string, string, number, number, number][] }) =>
+const rows = (record: RunRecord) =>
   record.files.map(([path, result, , tests, skipped]) => [path, result, tests, skipped]);
 
 test("each file has a row, and a file that crashed has failed", (t) => {

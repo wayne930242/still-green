@@ -129,9 +129,13 @@ export function subjectOf(command: Command, tier: Choice | null, adapters: Adapt
 }
 
 /** What the caller typed that matched nothing, or null. */
-function unmatched({ typed, select }: Plan, { files }: Report): string | null {
+function unmatched({ typed, select, runner }: Plan, { files }: Report): string | null {
   const chosen = select.map((word) => word.show).join(" ");
-  if (typed.names && files.every((file) => file.tests === 0))
+  if (
+    typed.names &&
+    (runner !== "vitest" || files.length > 0) &&
+    files.every((file) => !(file.matched ?? file.tests > 0))
+  )
     return `no test matches the name pattern in ${chosen || "."}`;
   if (typed.files && files.length === 0) return `no file matches ${chosen}`;
   return null;

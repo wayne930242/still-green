@@ -18,7 +18,14 @@ import { tierOf } from "./tiers.ts";
 export type Verdict = "green" | "red" | "empty" | "partial" | "stopped";
 
 /** Path from the project's root, result, milliseconds, tests, tests skipped or todo. */
-export type FileRow = [path: string, result: "pass" | "fail", ms: number, tests: number, skipped: number];
+export type FileRow = [
+  path: string,
+  result: "pass" | "fail",
+  ms: number,
+  tests: number,
+  skipped: number,
+  project?: string,
+];
 
 /** One run. Readers ignore fields they do not know; `v` rises only when a field changes its meaning. */
 export interface RunRecord {
@@ -117,7 +124,11 @@ export function buildRecord(run: Run): RunRecord {
   const { project, plan, report } = run;
   const path = (file: string) => pathIn(project, file);
   const files = (report?.files ?? [])
-    .map(({ file, ok, ms, tests, skipped }): FileRow => [path(file), ok ? "pass" : "fail", ms, tests, skipped])
+    .map(({ file, ok, ms, tests, skipped, project }): FileRow => {
+      const row: FileRow = [path(file), ok ? "pass" : "fail", ms, tests, skipped];
+      if (project !== undefined) row.push(project);
+      return row;
+    })
     .sort(([a], [b]) => (a < b ? -1 : 1));
   const sum = (column: 3 | 4) => files.reduce((total, row) => total + row[column], 0);
   return {

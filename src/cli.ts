@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import type { Adapter } from "./adapter.ts";
 import { nodeTest } from "./adapters/node.ts";
+import { vitest } from "./adapters/vitest.ts";
 import { type Ended, endAs, runChild } from "./child.ts";
 import { report } from "./report.ts";
 import { type Options, run, runVariable } from "./run.ts";
@@ -29,7 +30,7 @@ STILL_GREEN_DIR=dir   keep the records there
 `;
 
 /** The first adapter that knows the command wins. */
-const adapters: Adapter[] = [nodeTest];
+const adapters: Adapter[] = [nodeTest, vitest];
 
 /** Words of our own in place of a test command. Each takes the words after it and answers with an exit code. */
 const commands: Record<string, (words: string[]) => number | Promise<number>> = {

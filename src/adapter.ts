@@ -9,6 +9,9 @@ export interface Word {
 /** What an adapter made of a command of its runner. */
 export interface Plan {
   runner: string;
+  /** Independently versioned runner, and an option that rules out reuse. */
+  version?: string;
+  fault?: string;
   /** The command to start: the caller's words, with our reporter beside them when `reports` is set. */
   argv: string[];
   /** Our reporter runs along and writes events. Without it only the exit code is known. */
