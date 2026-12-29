@@ -1,7 +1,6 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { type Adapter, hidden, nameOnly, shown, type Word } from "../adapter.ts";
 import { which } from "../which.ts";
 import { other } from "./other.ts";
@@ -15,6 +14,7 @@ const valued = new Set([
   "-t",
   "--testNamePattern",
   "--reporter",
+  "--outputFile",
   "--config",
   "-c",
   "--root",
@@ -58,20 +58,18 @@ export const vitest: Adapter = (command) => {
     const manifest = local.resolve("vitest/package.json");
     version = JSON.parse(readFileSync(manifest, "utf8")).version;
     if (!/^(?:3\.(?:[2-9]|\d{2,})|4\.\d+)\.\d+$/.test(version)) return bare;
-    entry = join(dirname(manifest), "vitest.mjs");
+    entry = realpathSync(join(dirname(manifest), "vitest.mjs"));
+    if (index && !which(argv[0] ?? "", command)) return bare;
     if (!index) {
       const file = which(binary, command);
-      if (
-        !file ||
-        (realpathSync(file) !== realpathSync(entry) && dirname(file) !== join(dirname(manifest), "..", ".bin"))
-      )
+      if (!file) return bare;
+      // pnpm's .bin shim is beside the package link, not beside its target in the store.
+      if (realpathSync(file) !== entry && realpathSync(join(dirname(file), "..", "vitest", "vitest.mjs")) !== entry)
         return bare;
     }
   } catch {
     return bare;
   }
-  const ext = import.meta.url.endsWith(".ts") ? "ts" : "js";
-  const launcher = fileURLToPath(new URL(`../launch/vitest.${ext}`, import.meta.url));
   const args: Word[] = argv.slice(0, index).map(shown);
   const select: Word[] = [];
   let shard = null;
@@ -86,22 +84,32 @@ export const vitest: Adapter = (command) => {
     }
     const [flag = "", given] = word.split(/=(.*)/s, 2);
     const name = flag.replace(/(?<=[a-z])-([a-z])/g, (_, letter: string) => letter.toUpperCase());
+    // parseCLI skips CAC's validation. Leave ambiguous spellings to the actual CLI.
+    if (name === "--minWorkers" && !version.startsWith("3.")) return bare;
     if (switches.has(flag)) {
+      if (given !== undefined && flag !== "--silent") return bare;
       args.push(shown(word));
       continue;
     }
     if (!valued.has(flag) && !valued.has(name)) {
-      // parseCLI alone skips CAC's unknown-option checks. Let the CLI validate anything unreadable.
-      if (!/^(?:-u|--update|--changed|--coverage|--outputFile|--output-file|--inspect|--inspect-brk)$/.test(flag))
+      if (given !== undefined || !/^(?:-u|--update|--changed|--coverage|--inspect|--inspect-brk)$/.test(flag))
         return bare;
       fault = `${flag} requires a run`;
       args.push(nameOnly(word));
       continue;
     }
     const value = given ?? words[++i] ?? "";
-    if (!value || value.startsWith("-")) return bare;
-    if (flag === "--shard") shard = value;
-    else if (name === "--maxWorkers") workers = Number(value) || null;
+    if (!value || value.startsWith("-") || /^(true|false)$/.test(value)) return bare;
+    if (name === "--outputFile") {
+      fault = `${flag} requires a run`;
+      args.push(nameOnly(`${flag}=${value}`));
+      continue;
+    }
+    if (flag === "--shard") {
+      shard = value;
+      continue;
+    }
+    if (name === "--maxWorkers") workers = Number(value) || null;
     else if (flag === "--reporter" && !["default", "dot", "verbose"].includes(value))
       fault = "the reporter requires a run";
     if (flag === "-t" || name === "--testNamePattern") names = true;
@@ -110,7 +118,7 @@ export const vitest: Adapter = (command) => {
   return {
     ...bare,
     reports: true,
-    argv: ["node", launcher, entry, ...words],
+    vitestEntry: entry,
     args,
     select,
     shard,

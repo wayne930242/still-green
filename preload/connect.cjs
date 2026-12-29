@@ -26,7 +26,8 @@ function watch(owner, name, away) {
     try {
       if (!told && away(args)) {
         told = true;
-        appendFileSync(events, `${JSON.stringify({ t: "network", file: process.argv[1] ?? "" })}\n`);
+        const file = globalThis.__vitest_worker__?.filepath ?? process.argv[1] ?? "";
+        appendFileSync(events, `${JSON.stringify({ t: "network", file })}\n`, { mode: 0o600 });
       }
     } catch {}
     return Reflect.apply(original, this, args);

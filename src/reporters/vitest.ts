@@ -1,7 +1,9 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
-import type { Reporter, TestModule, TestSpecification, Vitest } from "vitest3/node";
-import { eventWriter } from "../events.ts";
+import { readdirSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import type { Reporter, TestCase, TestModule, TestSpecification, Vitest } from "vitest3/node";
+import { eventsVariable, eventWriter } from "../events.ts";
 
 /** Vitest loads CLI reporters by their default export. Keep failures even if the run is stopped before its end. */
 export default class VitestReporter implements Reporter {
@@ -10,14 +12,55 @@ export default class VitestReporter implements Reporter {
   private specs?: readonly TestSpecification[];
   private broken = false;
   private ended = new Set<string>();
+  private failed = new WeakSet<TestCase>();
 
   onInit(ctx: Vitest) {
     this.ctx = ctx;
     this.write({ t: "run", runtime: `node ${process.versions.node}` });
+    const watch = process.env.STILL_GREEN_WATCH;
+    if (!watch) {
+      this.write({ t: "refuse", why: "Vitest worker connections were not watched" });
+      return;
+    }
+    try {
+      // Vitest filters process.execArgv. Version 3 builds pools from the root config,
+      // version 4 takes the worker arguments from each resolved project instead.
+      const preload = `--require=${watch}`;
+      if (ctx.version.startsWith("3.")) {
+        ctx.config.poolOptions ??= {};
+        for (const kind of ["forks", "threads"] as const) {
+          ctx.config.poolOptions[kind] ??= {};
+          const pool = ctx.config.poolOptions[kind];
+          pool.execArgv = [preload, ...(pool.execArgv ?? [])];
+        }
+      } else {
+        for (const project of ctx.projects) {
+          const config = project.config as { execArgv?: string[] };
+          config.execArgv = [preload, ...(config.execArgv ?? [])];
+        }
+      }
+    } catch {
+      this.write({ t: "refuse", why: "Vitest worker connections cannot be watched" });
+    }
   }
 
   onTestRunStart(specs: readonly TestSpecification[]) {
     this.specs = specs;
+  }
+
+  onTestCaseResult(test: TestCase) {
+    try {
+      if (test.result().state !== "failed" || this.failed.has(test)) return;
+      this.failed.add(test);
+      this.write({
+        t: "failed",
+        file: test.module.moduleId,
+        project: test.project.name,
+        name: test.fullName.slice(0, 200),
+      });
+    } catch {
+      this.broken = true;
+    }
   }
 
   onTestModuleEnd(module: TestModule) {
@@ -40,7 +83,9 @@ export default class VitestReporter implements Reporter {
         return Boolean([path, ...names].join(" ").match(pattern));
       });
       const failed = tests.filter((test) => test.result().state === "failed");
-      for (const test of failed) this.write({ t: "failed", file, project, name: test.fullName.slice(0, 200) });
+      for (const test of failed) this.onTestCaseResult(test);
+      if (tests.some((test) => test.diagnostic()?.flaky))
+        this.write({ t: "refuse", why: "a flaky test passed on retry" });
       if (!module.ok() && !failed.length) this.write({ t: "failed", file, project, name: "" });
       if (["queued", "pending"].includes(module.state()) || tests.some((test) => test.result().state === "pending"))
         this.broken = true;
@@ -60,12 +105,36 @@ export default class VitestReporter implements Reporter {
     }
   }
 
-  onTestRunEnd(modules: readonly TestModule[], errors: readonly unknown[], reason: string) {
+  async onTestRunEnd(modules: readonly TestModule[], errors: readonly unknown[], reason: string) {
     try {
+      // Vitest 3 can return a failed import without sending onTestModuleEnd.
+      for (const module of modules) {
+        if (!module.ok() && !this.ended.has(JSON.stringify([module.project.name, module.moduleId])))
+          this.onTestModuleEnd(module);
+      }
       const { ctx, specs } = this;
       if (!ctx || !specs || this.broken || reason === "interrupted") return;
       const refuse = (why: string) => this.write({ t: "refuse", why });
+      // Vitest 4 closes inside startVitest, after this event. A failed teardown
+      // can go only to the logger, with no change to the exit code.
+      if (modules.length) {
+        const error = ctx.logger.error.bind(ctx.logger);
+        ctx.logger.error = (...args) => {
+          refuse("Vitest reported an error during close");
+          return error(...args);
+        };
+      }
       if (errors.length) refuse("Vitest reported unhandled errors");
+      if (reason === "failed" && modules.length) refuse("Vitest reported a failure");
+      if (specs.some((spec) => !watchedPool(spec.pool))) refuse("a Vitest pool cannot be watched");
+      // Vitest 3 discovers a workspace beside the config. Its imports aren't in Vite's list.
+      if (ctx.version.startsWith("3.") && !ctx.config.projects && !Array.isArray(ctx.config.workspace)) {
+        const file = ctx.vite.config.configFile;
+        const dir = file ? dirname(file) : ctx.config.root;
+        const workspace =
+          ctx.config.workspace || readdirSync(dir).find((name) => /^vitest\.(workspace|projects)\./.test(name));
+        if (workspace) refuse(`Vitest workspace ${workspace} requires a run`);
+      }
       const summary = ctx.snapshot.summary;
       if (summary.added || summary.updated || summary.filesRemoved || summary.didUpdate)
         refuse("Vitest wrote or updated snapshots");
@@ -88,9 +157,25 @@ export default class VitestReporter implements Reporter {
           refuse("the configured reporter requires a run");
       }
       const input = (path: string, directory = false) => this.write({ t: "input", path: resolve(path), directory });
+      const local = createRequire(realpathSync(process.argv[1] ?? ""));
+      const { BaseSequencer } = await import(pathToFileURL(local.resolve("vitest/node")).href);
       for (const project of new Set([ctx.getRootProject(), ...ctx.projects])) {
         const { config, vite } = project;
         if (config.browser?.enabled) refuse("Vitest browser mode requires a run");
+        if (Object.keys(config.env ?? {}).some((name) => name.toUpperCase() === eventsVariable))
+          refuse("Vitest overrides the worker events channel");
+        if (!watchedPool(config.pool) || "poolRunner" in config) refuse(`Vitest pool ${config.pool} cannot be watched`);
+        if (config.sequence.shuffle || config.sequence.sequencer !== BaseSequencer)
+          refuse("Vitest shuffle or a custom sequencer requires a run");
+        if (vite.config.envDir) input(vite.config.envDir, true);
+        if (config.runner) input(config.runner);
+        if (typeof config.diff === "string") input(config.diff);
+        for (const path of config.snapshotSerializers) input(path);
+        for (const env of [config.environment, ...(config.environmentMatchGlobs ?? []).map(([, env]) => env)]) {
+          if (isAbsolute(env) || env.startsWith(".")) input(resolve(config.root, env));
+          else if (!["node", "jsdom", "happy-dom", "edge-runtime"].includes(env))
+            refuse(`Vitest environment ${env} requires a run`);
+        }
         if (config.snapshotOptions?.resolveSnapshotPath || config.snapshotEnvironment)
           refuse("custom snapshot paths require a run");
         if (vite.config.configFile) input(vite.config.configFile);
@@ -110,9 +195,11 @@ export default class VitestReporter implements Reporter {
         const key = JSON.stringify([module.project.name, module.moduleId]);
         if (!expected.delete(key) || !this.ended.has(key)) return;
       }
-      this.write({ t: "end" });
+      this.write({ t: "end", emptySelection: !specs.length });
     } catch {
       /* Unreadable configuration or a changed API leaves a partial report. */
     }
   }
 }
+
+const watchedPool = (pool: string) => pool === "forks" || pool === "threads";

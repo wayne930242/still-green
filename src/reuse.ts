@@ -61,7 +61,8 @@ function ask({ command, tier, plan, project }: Subject): Question | null {
       select,
       chosen,
       shown,
-      ...(plan.version ? [plan.version] : []),
+      // Vitest may consume the next filter as an option value, e.g. --silent file.
+      ...(plan.version ? [plan.version, command.argv] : []),
     ]);
     const faults = [...tierFaults(tier), ...inputs.faults, ...wordFaults(command, plan, inputs)];
     if (plan.fault) faults.push(plan.fault);
@@ -180,12 +181,16 @@ function differences(before: Partial<RunRecord["parts"]>, now: Parts): string {
  * that it counts against every command on them even when no record can be written.
  */
 export function settle(
-  { command, project, folder }: Subject,
+  { command, project, folder, plan }: Subject,
   question: Question,
   run: { id: string; at: Date; verdict: Verdict; report: Report | null },
 ): Pick<Run, "key" | "reusable" | "why" | "parts"> {
   const { inputs, key } = question;
-  const red = run.verdict === "red" || run.report?.failed.length || run.report?.files.some((file) => !file.ok);
+  const { report } = run;
+  // Vitest rejects a file filter with no matches. A partial report or startup failure proves no such thing.
+  const noFiles =
+    plan.runner === "vitest" && report?.complete && report.emptySelection && !report.refusal && !report.files.length;
+  const red = (run.verdict === "red" && !noFiles) || report?.failed.length || report?.files.some((file) => !file.ok);
   let after: Inputs | null = null;
   try {
     if (inputs !== null || red) after = inputsOf(command, project);
@@ -218,7 +223,7 @@ function refusal(
   const show = (file: string) => (file === "" ? "a test" : pathIn(project, file));
   for (const { path, directory } of report.inputs ?? []) {
     const real = existsSync(path) ? realpathSync.native(path) : path;
-    if (!inputs || !within(inputs.root, real)) return "a Vitest input leads outside the checkout";
+    if (!inputs || !within(inputs.root, real)) return `Vitest input ${real} leads outside the checkout`;
     if (!directory && !inputs.has(real) && !real.split(/[\\/]/).includes("node_modules"))
       return `${show(path)} is neither in git nor an input`;
   }

@@ -3,10 +3,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import VitestReporter from "../reporters/vitest.ts";
 
 // Resolve from Vitest's own entry, not from still-green's installation.
-const [node, , entry = "", ...words] = process.argv;
+const entry = process.env.STILL_GREEN_VITEST ?? "";
+delete process.env.STILL_GREEN_VITEST;
+const words = process.argv.slice(2);
 const local = createRequire(entry);
+if (process.env.STILL_GREEN_WATCH) local(process.env.STILL_GREEN_WATCH);
 const load = (name: string) => import(pathToFileURL(local.resolve(name)).href);
-process.argv = [node ?? process.execPath, entry, ...words];
 try {
   const { parseCLI, startVitest, version } = await load("vitest/node");
   const { normalize } = await load("pathe");

@@ -11,6 +11,8 @@ export interface Plan {
   runner: string;
   /** Independently versioned runner, and an option that rules out reuse. */
   version?: string;
+  /** Launch only this local Vitest entry, after its package runner has set up the environment. */
+  vitestEntry?: string;
   fault?: string;
   /** The command to start: the caller's words, with our reporter beside them when `reports` is set. */
   argv: string[];

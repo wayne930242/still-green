@@ -49,11 +49,19 @@ export async function run(command: Command, options: Options, adapters: Adapter[
   if (question !== null) say(`runs: ${short(decided?.answer.text ?? "")}`);
 
   const events = join(scratch, "events");
-  const env = { ...command.env, [runVariable]: id, [eventsVariable]: events };
+  const env: NodeJS.ProcessEnv = { ...command.env, [runVariable]: id, [eventsVariable]: events };
   const load = currentLoad();
   const began = performance.now();
   const words = plan.argv.map((word) => word.replace(scratchFile, () => join(scratch, "printed")));
-  const argv = narrow(question?.key ? watched(words) : words);
+  const watch = question?.key ? fileURLToPath(new URL("../preload/connect.cjs", import.meta.url)) : null;
+  if (plan.vitestEntry) {
+    const ext = import.meta.url.endsWith(".ts") ? "ts" : "js";
+    const hook = new URL(`./launch/redirect.${ext}`, import.meta.url).href;
+    env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${hook}`].filter(Boolean).join(" ");
+    env.STILL_GREEN_VITEST = plan.vitestEntry;
+    env.STILL_GREEN_WATCH = watch ?? "";
+  } else if (watch) words.splice(1, 0, `--require=${watch}`);
+  const argv = narrow(words);
   const ended = await runChild({ ...command, argv, env }, () => {
     try {
       prune(folder);
@@ -96,13 +104,6 @@ const short = (text: string) => {
   const [first, ...more] = text.split("\n");
   return more.length === 0 ? first : `${first}, and ${more.length} more: still-green why <the command>`;
 };
-
-/** Our check for connections to other machines goes into each test process. Node hands it on. */
-const watched = ([program = "", ...words]: string[]) => [
-  program,
-  `--require=${fileURLToPath(new URL("../preload/connect.cjs", import.meta.url))}`,
-  ...words,
-];
 
 interface Job extends Subject {
   id: string;

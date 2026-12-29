@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { readReport } from "../src/events.ts";
-import { which } from "../src/which.ts";
+import { variable, which } from "../src/which.ts";
 import { node, repo } from "./repo.ts";
 import { posix } from "./world.ts";
 
@@ -40,7 +40,8 @@ function fixture(t: TestContext, major: number) {
   const cli = join(modules, "vitest", "vitest.mjs");
   if (posix) symlinkSync(cli, join(bin, "vitest"));
   else writeFileSync(join(bin, "vitest.cmd"), `@node "${cli}" %*`);
-  w.env.PATH = bin + delimiter + w.env.PATH;
+  w.env.PATH = bin + delimiter + variable(w.env, "PATH");
+  if (!posix) delete w.env.Path;
   w.env.NO_COLOR = "1";
   // std-env recognizes GitHub Actions even without CI; new snapshots need a local run.
   delete w.env.CI;
@@ -263,7 +264,7 @@ for (const major of [3, 4])
       ],
       [
         "environment",
-        outside("environment.mjs"),
+        posix ? outside("environment.mjs") : "'../temp/environment.mjs'",
         `export default { name:'x', transformMode:'ssr', viteEnvironment:'ssr', setup(){ return { teardown(){} } } }`,
       ],
       [

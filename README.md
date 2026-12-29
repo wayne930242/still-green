@@ -29,7 +29,8 @@ A SIGINT or SIGQUIT that another program sends to still-green alone, while it ru
 If the record cannot be written, still-green says so on stderr, and the answer stays the command's.
 
 There is one exception.
-When the files or the test name you typed match nothing, `node --test` ends 0 and still-green ends 126.
+When `node --test` ends 0 but no file or test name matches the pattern you typed, still-green ends 126.
+The same applies to `vitest run -t <pattern>` when Vitest finds files but no test name matches.
 `--allow-empty` keeps the 0.
 A run in which every test is skipped, a file of plain assertions and an empty shard keep their 0, and one line on stderr says that no test ran.
 
@@ -83,8 +84,8 @@ In doubt the command runs. That is so when
 - the run asks for more than an answer, such as coverage (also when a tool such as `c8` stands before still-green) or a report for a machine;
 - still-green knows only the exit code of the runner ([supported runners](#supported-runners)).
 
-To see connections, still-green loads [`preload/connect.cjs`](preload/connect.cjs) into each test process of a project that reuses.
-It only watches.
+In projects that reuse passes, [`preload/connect.cjs`](preload/connect.cjs) watches connections in Node test processes and in Vitest forks and threads.
+It does not block connections.
 
 still-green cannot see everything a test depends on. These stay open:
 
@@ -154,9 +155,15 @@ Any command can stand behind still-green. How much it does depends on the runner
 When `node --test` runs with `--permission` or a Node config file, still-green records only its exit code and time.
 
 Use the project's own `vitest run`, directly or through `npx`, `bunx` or `pnpm exec`.
-Other versions, watch, UI, browser, standalone, bench and list commands give only the exit code and time.
-The key covers config, setup files and snapshots in the checkout; external aliases, snapshot writes, coverage, machine reports, `--changed`, `related` and unreadable selections require a run.
-Vitest caches in `node_modules/.vite` and ignored `.vitest` directories do not count; declare a custom `cacheDir` in `outputs` only if tests never read it.
+Other versions, watch, UI, browser, standalone, bench, list and options still-green cannot read give only the exit code and time.
+The key covers config, setup files and snapshots in the checkout.
+External aliases, an external `envDir` or runner, Vitest 3 workspace files, shuffle, custom sequencers and pools other than `forks` or `threads` require a run.
+So do snapshot writes, coverage, machine reports, `--changed`, `related` and tests that passed only on retry.
+Vitest caches in `node_modules/.vite` and ignored `.vitest` directories do not count.
+
+Declare generated files that git ignores in `still-green.json`.
+Put files the tests or their tools read in `inputs`, including a generated config that another config extends.
+Use `outputs` only for files they never read, such as a report or a write-only `cacheDir`.
 
 **Reuse per test file** needs to know which files a test used.
 still-green does not know that yet, so it compares the whole checkout.

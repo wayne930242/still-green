@@ -16,7 +16,7 @@ export type Event =
   | { t: "refuse"; why: string }
   /** A test process connected to another machine. */
   | { t: "network"; file: string }
-  | { t: "end" };
+  | { t: "end"; emptySelection?: boolean };
 
 /**
  * For reporters: a function that writes events. It never throws, since that would change the run it watches.
@@ -57,6 +57,7 @@ export interface Report {
   reached: string[];
   /** The runner reported to its end. */
   complete: boolean;
+  emptySelection?: boolean;
 }
 
 /** Never throws: a runner that wrote nothing gives an empty, incomplete report. */
@@ -74,16 +75,22 @@ export function readReport(path: string): Report {
       report.inputs.push(event);
     } else if (event.t === "refuse") report.refusal ??= event.why;
     else if (event.t === "tests") counts.set(event.file, { tests: event.tests, skipped: event.skipped });
-    else if (event.t === "failed") report.failed.push({ file: event.file, name: event.name });
-    else if (event.t === "network") report.reached.push(event.file);
-    else if (event.t === "end") report.complete = true;
+    else if (event.t === "failed") {
+      const { file, name, project } = event;
+      report.failed.push(project === undefined ? { file, name } : { file, name, project });
+    } else if (event.t === "network") report.reached.push(event.file);
+    else if (event.t === "end") {
+      report.complete = true;
+      if (event.emptySelection) report.emptySelection = true;
+    }
   }
   for (const { file, project } of report.failed) {
     const key = project === undefined ? file : JSON.stringify([project, file]);
     const row = files.get(key);
     if (row) row.ok = false;
     // A run that was stopped may know of a failure in a file that never ended.
-    else if (!report.complete) files.set(key, { file, ok: false, ms: 0, tests: 0, skipped: 0 });
+    else if (!report.complete)
+      files.set(key, { file, ok: false, ms: 0, tests: 0, skipped: 0, ...(project === undefined ? {} : { project }) });
   }
   report.files = [...files.values()].map((row) => ({ ...row, ...counts.get(row.file) }));
   return report;
