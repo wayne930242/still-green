@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
@@ -280,7 +280,12 @@ for (const major of [3, 4])
         else configure(`${name}: ${value}`);
         const row = pass("a.test.js");
         assert.equal(row.reusable, false);
-        assert.ok(row.why?.includes(w.temp), row.why ?? "");
+        // Windows may name the temporary folder in its short form (RUNNER~1).
+        const real = realpathSync.native(w.temp);
+        assert.ok(
+          [w.temp, real].some((path) => row.why?.includes(path)),
+          row.why ?? "",
+        );
       });
     }
     await t.test("a custom pool cannot prove worker coverage", () => {
