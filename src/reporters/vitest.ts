@@ -2,7 +2,7 @@ import { readdirSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Reporter, TestCase, TestModule, TestSpecification, Vitest } from "vitest3/node";
+import type { Reporter, TestCase, TestModule, TestSpecification, TestSuite, Vitest } from "vitest3/node";
 import { eventsVariable, eventWriter } from "../events.ts";
 
 /** Vitest loads CLI reporters by their default export. Keep failures even if the run is stopped before its end. */
@@ -12,7 +12,7 @@ export default class VitestReporter implements Reporter {
   private specs?: readonly TestSpecification[];
   private broken = false;
   private ended = new Set<string>();
-  private failed = new WeakSet<TestCase>();
+  private failed = new WeakSet<TestCase | TestSuite | TestModule>();
 
   onInit(ctx: Vitest) {
     this.ctx = ctx;
@@ -63,6 +63,31 @@ export default class VitestReporter implements Reporter {
     }
   }
 
+  onTestSuiteResult(suite: TestSuite) {
+    this.suiteFailed(suite);
+  }
+
+  /** After a failed beforeAll the suite ends only when its afterAll has, and the run may be stopped before that. */
+  onHookStart({ name, entity }: Parameters<NonNullable<Reporter["onHookStart"]>>[0]) {
+    if (name === "afterAll") this.suiteFailed(entity);
+  }
+
+  /** Reports a suite, or a whole file, that failed by itself and not through a test or suite in it. */
+  private suiteFailed(suite: TestSuite | TestModule) {
+    try {
+      if (suite.state() !== "failed" || this.failed.has(suite)) return;
+      const through = suite.children
+        .array()
+        .some((child) => (child.type === "test" ? child.result().state : child.state()) === "failed");
+      if (through && !suite.errors().length) return;
+      this.failed.add(suite);
+      const [module, name] = suite.type === "module" ? [suite, ""] : [suite.module, suite.fullName.slice(0, 200)];
+      this.write({ t: "failed", file: module.moduleId, project: suite.project.name, name });
+    } catch {
+      this.broken = true;
+    }
+  }
+
   onTestModuleEnd(module: TestModule) {
     try {
       const file = module.moduleId;
@@ -84,9 +109,12 @@ export default class VitestReporter implements Reporter {
       });
       const failed = tests.filter((test) => test.result().state === "failed");
       for (const test of failed) this.onTestCaseResult(test);
+      const suites = [...module.children.allSuites()];
+      for (const suite of suites) this.suiteFailed(suite);
       if (tests.some((test) => test.diagnostic()?.flaky))
         this.write({ t: "refuse", why: "a flaky test passed on retry" });
-      if (!module.ok() && !failed.length) this.write({ t: "failed", file, project, name: "" });
+      if (!module.ok() && ![...failed, ...suites, module].some((task) => this.failed.has(task)))
+        this.write({ t: "failed", file, project, name: "" });
       if (["queued", "pending"].includes(module.state()) || tests.some((test) => test.result().state === "pending"))
         this.broken = true;
       const { duration, collectDuration, setupDuration } = module.diagnostic();
