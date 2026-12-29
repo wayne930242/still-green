@@ -99,7 +99,7 @@ still-green cannot see everything a test depends on. These stay open:
 - an edit that keeps a file's size and puts its old time back within the same second, which git does not notice;
 - state an earlier test left behind, empty folders, and services on the same machine;
 - connections made by a program that a test starts, and names a test only looks up in DNS;
-- a failure in a run whose still-green was ended by SIGKILL: it leaves no mark, so an older pass still holds;
+- a failure in a run whose still-green was ended by SIGKILL: it leaves no mark, so an older pass still holds. The same goes for a failure that Vitest had not reported yet when it was stopped;
 - the time a file was written, for a test that compares such times;
 - a failure seen only on another machine. Records are meant for one machine: do not share their folder between two.
 

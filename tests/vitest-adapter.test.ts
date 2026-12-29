@@ -402,17 +402,9 @@ for (const major of [3, 4])
     });
     const never = "() => new Promise(() => {})";
     for (const [name, body, failed] of [
-      ["the first failed case", `test('first', bad); test('second', ${never})`, "first"],
-      [
-        "a failed beforeAll",
-        `describe('s', () => { beforeAll(bad); test('t', () => {}) }); test('second', ${never})`,
-        "s",
-      ],
-      [
-        "a failed afterAll",
-        `describe('s', () => { afterAll(bad); test('t', () => {}) }); test('second', ${never})`,
-        "s",
-      ],
+      ["the first failed case", "test('first', bad); more()", "first"],
+      ["a failed beforeAll", `describe('s', () => { beforeAll(bad); test('t', () => {}) }); more()`, "s"],
+      ["a failed afterAll", `describe('s', () => { afterAll(bad); test('t', () => {}) }); more()`, "s"],
       [
         "a failed beforeAll, in the afterAll of its suite",
         `describe('s', () => { beforeAll(bad); afterAll(${never}); test('t', () => {}) })`,
@@ -428,7 +420,7 @@ for (const major of [3, 4])
         w.write(
           "vitest.config.js",
           `const stop = (state) => { if (state === 'failed') setImmediate(() => process.kill(process.ppid, 'SIGTERM')) };
-          export default { test: { name: 'one', reporters: process.argv.includes('stop.test.js') ? [{
+          export default { test: { name: 'one', hookTimeout: 3000, reporters: process.argv.includes('stop.test.js') ? [{
             onTestCaseResult: (test) => stop(test.result().state),
             onTestSuiteResult: (suite) => stop(suite.state()),
             onHookStart: ({ name, entity }) => { if (name === 'afterAll') stop(entity.state()) },
@@ -439,6 +431,8 @@ for (const major of [3, 4])
           `import { writeFileSync } from 'node:fs'; import { test, describe, beforeAll, afterAll } from 'vitest';
           writeFileSync(process.env.COUNT + '/worker', String(process.pid));
           const bad = () => { throw Error('bad') };
+          // Vitest may hold a result back until the next one, so a test that only waits would hide it.
+          const more = () => { for (let i = 0; i < 200; i++) test('later ' + i, () => new Promise((r) => setTimeout(r, 60))) };
           ${body}`,
         );
         pass("a.test.js");
