@@ -157,7 +157,9 @@ When `node --test` runs with `--permission` or a Node config file, still-green r
 Use the project's own `vitest run`, directly or through `npx`, `bunx` or `pnpm exec`.
 Other versions, watch, UI, browser, standalone, bench, list and options still-green cannot read give only the exit code and time.
 The key covers config, setup files and snapshots in the checkout.
-External aliases, an external `envDir` or runner, Vitest 3 workspace files, shuffle, custom sequencers and pools other than `forks` or `threads` require a run.
+External aliases, an external `envDir` or runner, Vitest 3 workspace files, custom sequencers and pools other than `forks` or `threads` require a run.
+An environment package other than `node`, `jsdom`, `happy-dom` and `edge-runtime` always runs.
+Shuffle, in the config or on a single `describe`, and workers under `--permission` require a run too.
 So do snapshot writes, coverage, machine reports, `--changed`, `related` and tests that passed only on retry.
 Vitest caches in `node_modules/.vite` and ignored `.vitest` directories do not count.
 
