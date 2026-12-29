@@ -111,6 +111,8 @@ export default class VitestReporter implements Reporter {
       for (const test of failed) this.onTestCaseResult(test);
       const suites = [...module.children.allSuites()];
       for (const suite of suites) this.suiteFailed(suite);
+      if (suites.some((suite) => suite.options.shuffle))
+        this.write({ t: "refuse", why: "a shuffled Vitest suite requires a run" });
       if (tests.some((test) => test.diagnostic()?.flaky))
         this.write({ t: "refuse", why: "a flaky test passed on retry" });
       if (!module.ok() && ![...failed, ...suites, module].some((task) => this.failed.has(task)))
