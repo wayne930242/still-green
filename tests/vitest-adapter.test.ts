@@ -445,6 +445,44 @@ for (const major of [3, 4])
         assert.equal(lookup("a.test.js"), 75);
       });
     }
+    for (const signal of ["SIGTERM", "SIGKILL"]) {
+      await t.test(
+        `after ${signal} to still-green an older pass of the command waits for a new one`,
+        {
+          skip: !posix,
+        },
+        async () => {
+          const [order, worker] = [join(w.temp, "order"), join(w.temp, "worker")];
+          // The order lies outside the checkout, so the inputs stay the same. After SIGKILL nobody else ends this Vitest.
+          w.write(
+            "vitest.config.js",
+            `import { existsSync, readFileSync } from 'node:fs'; const order = process.env.COUNT + '/order';
+          export default { test: { reporters: existsSync(order) ? [{ onTestModuleStart() {
+            const signal = readFileSync(order, 'utf8'); process.kill(process.ppid, signal);
+            if (signal === 'SIGKILL') process.kill(process.pid, signal);
+          } }] : ['dot'] } }`,
+          );
+          w.write(
+            "ordered.test.js",
+            `import { existsSync, writeFileSync } from 'node:fs'; import { test } from 'vitest';
+          writeFileSync(process.env.COUNT + '/worker', String(process.pid));
+          test('${signal}', () => new Promise((r) => setTimeout(r, existsSync(process.env.COUNT + '/order') ? 3000 : 0)));`,
+          );
+          pass("ordered.test.js");
+          assert.equal(lookup("ordered.test.js"), 0);
+          writeFileSync(order, signal);
+          const stopped = w.wrapped(["--fresh", "again", "vitest", "run", "ordered.test.js"]);
+          rmSync(order);
+          assert.ok(await gone(Number(readFileSync(worker, "utf8"))), "the worker outlived its Vitest");
+          assert.equal(stopped.signal, signal, stopped.err);
+          assert.equal(lookup("ordered.test.js"), 75);
+          assert.match(w.wrapped(["why", "vitest", "run", "ordered.test.js"]).out, /not reusable: it .*stopped/);
+          assert.equal(w.last().verdict, "stopped");
+          pass("ordered.test.js");
+          assert.equal(lookup("ordered.test.js"), 0);
+        },
+      );
+    }
     for (const prefix of [["npx"], ["bunx"], ["pnpm", "exec"]]) {
       const runner = prefix[0] ?? "";
       await t.test(`real ${runner} keeps the package runner environment`, { skip: !which(runner, w) }, () => {
