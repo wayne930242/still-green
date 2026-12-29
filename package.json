@@ -41,6 +41,8 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
     "@types/node": "22.20.8",
-    "typescript": "7.1.2"
+    "typescript": "7.1.2",
+    "vitest3": "npm:vitest@3.2.7",
+    "vitest4": "npm:vitest@4.1.12"
   }
 }
