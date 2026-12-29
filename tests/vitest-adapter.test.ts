@@ -390,6 +390,19 @@ for (const major of [3, 4])
         assert.equal(lookup("a.test.js"), 75);
       });
     }
+    const file = "--experimental-config-file";
+    await t.test(
+      "a Node config file for the workers requires a run",
+      { skip: Number(process.versions.node.split(".")[0]) < 24 },
+      () => {
+        const list = JSON.stringify([`${file}=node.config.json`]);
+        w.write("node.config.json", "{}");
+        const option = major === 3 ? `poolOptions: { forks: { execArgv: ${list} } }` : `execArgv: ${list}`;
+        w.write("vitest.config.js", `export default { test: { ${option} } }`);
+        assert.match(pass("a.test.js").why ?? "", /--permission/);
+        assert.equal(lookup("a.test.js"), 75);
+      },
+    );
     await t.test("a failed hook is named once, by its own suite", () => {
       configure();
       w.write(

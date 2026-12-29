@@ -100,7 +100,7 @@ still-green cannot see everything a test depends on. These stay open:
 - an edit that keeps a file's size and puts its old time back within the same second, which git does not notice;
 - state an earlier test left behind, empty folders, and services on the same machine;
 - connections made by a program that a test starts, and names a test only looks up in DNS;
-- a failure that a stopped run had not reported yet: passes of other commands on the same inputs still hold;
+- a failure that a stopped run had not reported yet, and any failure of a `vitest run` whose still-green was ended by SIGKILL: passes of other commands on the same inputs still hold;
 - a `node --test` run whose still-green was ended by SIGKILL: it leaves no mark, so every older pass still holds;
 - the time a file was written, for a test that compares such times;
 - a failure seen only on another machine. Records are meant for one machine: do not share their folder between two.
@@ -160,8 +160,8 @@ Use the project's own `vitest run`, directly or through `npx`, `bunx` or `pnpm e
 Other versions, watch, UI, browser, standalone, bench, list and options still-green cannot read give only the exit code and time.
 The key covers config, setup files and snapshots in the checkout.
 External aliases, an external `envDir` or runner, Vitest 3 workspace files, custom sequencers and pools other than `forks` or `threads` require a run.
-An environment package other than `node`, `jsdom`, `happy-dom` and `edge-runtime` always runs.
-Shuffle, in the config or on a single `describe`, and workers under `--permission` require a run too.
+An environment package set in the config, other than `node`, `jsdom`, `happy-dom` and `edge-runtime`, always runs.
+Shuffle, in the config or on a single `describe`, and workers under `--permission` or with a Node config file require a run too.
 So do snapshot writes, coverage, machine reports, `--changed`, `related` and tests that passed only on retry.
 Vitest caches in `node_modules/.vite` and ignored `.vitest` directories do not count.
 

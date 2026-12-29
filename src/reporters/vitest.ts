@@ -243,11 +243,11 @@ interface WorkerOptions {
   env?: Record<string, string | undefined>;
 }
 
-/** Under Node's permissions a worker may be unable to write what its network watch saw. */
+/** Under Node's permissions, which a Node config file can set too, a worker may be unable to write what its network watch saw. */
 function restricted({ execArgv = [], poolOptions = {}, env = {} }: WorkerOptions): boolean {
   const pools = Object.values(poolOptions).flatMap((pool) => pool?.execArgv ?? []);
   const inherited = [env.NODE_OPTIONS, process.env.NODE_OPTIONS].flatMap((words) => words?.split(/[\s"']+/) ?? []);
   return [...execArgv, ...pools, ...inherited].some((word) =>
-    /^--(experimental-)?permission$/.test(word.replaceAll("_", "-")),
+    /^--(experimental-(default-)?config-file|(experimental-)?permission)(=|$)/.test(word.replaceAll("_", "-")),
   );
 }
