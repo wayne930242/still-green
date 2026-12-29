@@ -61,7 +61,7 @@ for (const major of [3, 4])
     await t.test("dot, setup and the same file in two projects", () => {
       const result = w.run("good.test.js");
       assert.equal(result.code, 0, result.err);
-      assert.match(stripVTControlCharacters(result.out), /[·.✓•]/);
+      assert.match(stripVTControlCharacters(result.out), /[·•]/);
       const row = w.last();
       assert.deepEqual(row.counts, { files: 2, tests: 4, skipped: 2, failed: 0 });
       assert.deepEqual(row.files.map((file) => file.at(5)).sort(), ["one", "two"]);
@@ -130,6 +130,17 @@ for (const major of [3, 4])
       assert.equal(w.last().verdict, "empty");
       assert.equal(w.last().reusable, false);
     });
+    await t.test("a matching name that was skipped is not a typo", () => {
+      assert.equal(w.run("skip.test.js", "-t", "later").code, 0);
+      assert.equal(w.last().verdict, "empty");
+    });
+    await t.test("an invalid option fails as in the CLI instead of silently running", () => {
+      const invalid = ["good.test.js", "--unknownOption=secret"];
+      const bare = w.bare([node, w.cli, "run", ...invalid]);
+      assert.notEqual(bare.code, 0);
+      assert.equal(w.run(...invalid).code, bare.code);
+      assert.doesNotMatch(JSON.stringify(w.last()), /secret/);
+    });
     await t.test("new and updated snapshots do not prove a pass", () => {
       const result = w.run("snap.test.js", "--project=one");
       assert.equal(result.code, 0, result.err);
@@ -154,9 +165,9 @@ for (const major of [3, 4])
       assert.equal(w.run("error.test.js").code, 0);
       assert.equal(w.last().reusable, false);
       assert.match(w.last().why ?? "", /unhandled/i);
-      w.write("vitest.config.js", config);
     });
     await t.test("a failed file vetoes a different selection", () => {
+      w.write("vitest.config.js", config);
       assert.equal(w.run(...args).code, 0);
       assert.equal(lookup(...args), 0);
       assert.equal(w.run("bad.test.js", "--project=one").code, 1);
