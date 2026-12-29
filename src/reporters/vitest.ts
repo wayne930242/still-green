@@ -195,6 +195,8 @@ export default class VitestReporter implements Reporter {
         if (Object.keys(config.env ?? {}).some((name) => name.toUpperCase() === eventsVariable))
           refuse("Vitest overrides the worker events channel");
         if (!watchedPool(config.pool) || "poolRunner" in config) refuse(`Vitest pool ${config.pool} cannot be watched`);
+        if (restricted(config as WorkerOptions))
+          refuse("under --permission a Vitest worker cannot report its connections");
         if (config.sequence.shuffle || config.sequence.sequencer !== BaseSequencer)
           refuse("Vitest shuffle or a custom sequencer requires a run");
         if (vite.config.envDir) input(vite.config.envDir, true);
@@ -233,3 +235,19 @@ export default class VitestReporter implements Reporter {
 }
 
 const watchedPool = (pool: string) => pool === "forks" || pool === "threads";
+
+/** Where Vitest 3 and 4 take the Node options of a worker from. */
+interface WorkerOptions {
+  execArgv?: string[];
+  poolOptions?: Record<string, { execArgv?: string[] } | undefined>;
+  env?: Record<string, string | undefined>;
+}
+
+/** Under Node's permissions a worker may be unable to write what its network watch saw. */
+function restricted({ execArgv = [], poolOptions = {}, env = {} }: WorkerOptions): boolean {
+  const pools = Object.values(poolOptions).flatMap((pool) => pool?.execArgv ?? []);
+  const inherited = [env.NODE_OPTIONS, process.env.NODE_OPTIONS].flatMap((words) => words?.split(/[\s"']+/) ?? []);
+  return [...execArgv, ...pools, ...inherited].some((word) =>
+    /^--(experimental-)?permission$/.test(word.replaceAll("_", "-")),
+  );
+}
