@@ -40,7 +40,9 @@ function fixture(t: TestContext, major: number) {
   else writeFileSync(join(bin, "vitest.cmd"), `@node "${cli}" %*`);
   w.env.PATH = bin + delimiter + w.env.PATH;
   w.env.NO_COLOR = "1";
+  // std-env recognizes GitHub Actions even without CI; new snapshots need a local run.
   delete w.env.CI;
+  delete w.env.GITHUB_ACTIONS;
   const run = (...args: string[]) => w.wrapped(["--", "vitest", "run", ...args]);
   const last = () => {
     const row = w
