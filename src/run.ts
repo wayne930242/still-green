@@ -7,9 +7,9 @@ import { other } from "./adapters/other.ts";
 import { type Command, type Ended, runChild } from "./child.ts";
 import { findProject } from "./config.ts";
 import { eventsVariable, type Report, readReport } from "./events.ts";
-import { buildRecord, currentLoad, verdictOf } from "./record.ts";
+import { buildRecord, currentLoad, type Run, verdictOf } from "./record.ts";
 import { slowFiles } from "./report.ts";
-import { decide, type Subject, settle } from "./reuse.ts";
+import { decide, type Question, type Subject, settle } from "./reuse.ts";
 import { newRunId, projectFolder, prune, writeRecord } from "./store.ts";
 import type { Choice } from "./tiers.ts";
 import { say, version } from "./tool.ts";
@@ -51,6 +51,12 @@ export async function run(command: Command, options: Options, adapters: Adapter[
   const events = join(scratch, "events");
   const env: NodeJS.ProcessEnv = { ...command.env, [runVariable]: id, [eventsVariable]: events };
   const load = currentLoad();
+  const { fresh, tier } = options;
+  const known = () => {
+    const tool = `still-green ${version()}`;
+    return { ...job, tool, cwd: command.cwd, tier: tier?.tier ?? null, fresh };
+  };
+  const unfinished = plan.vitestEntry && question?.key ? markUnfinished(folder, known, question, load) : null;
   const began = performance.now();
   const words = plan.argv.map((word) => word.replace(scratchFile, () => join(scratch, "printed")));
   const watch = question?.key ? fileURLToPath(new URL("../preload/connect.cjs", import.meta.url)) : null;
@@ -73,7 +79,10 @@ export async function run(command: Command, options: Options, adapters: Adapter[
 
   const report = plan.reports ? readReport(events) : null;
   clear();
-  if (ended.notStarted !== null) return ended;
+  if (ended.notStarted !== null) {
+    if (unfinished !== null) attempt(`${unfinished} stays`, () => rmSync(unfinished, { force: true }));
+    return ended;
+  }
 
   const nothing = ended.code === 0 && report?.complete ? unmatched(plan, report) : null;
   const exit = nothing !== null && !options.allowEmpty ? 126 : ended.code;
@@ -92,14 +101,32 @@ export async function run(command: Command, options: Options, adapters: Adapter[
     const worth = question
       ? settle(job, question, { ...job, verdict, report })
       : { key: null, reusable: false, why: null, parts: null };
-    const { fresh, tier } = options;
-    const known = { tool: `still-green ${version()}`, cwd: command.cwd, tier: tier?.tier ?? null, fresh };
-    const record = buildRecord({ ...job, ...known, ...seen, ...worth });
+    const record = buildRecord({ ...known(), ...seen, ...worth });
     writeRecord(folder, record);
     const slow = attempt("cannot tell which files are slow", () => slowFiles(folder, record, job.project.config));
     if (slow) say(slow);
   });
   return { ...ended, code: exit };
+}
+
+/**
+ * Writes the record of a run as stopped before it starts, and gives its file. The record at the end takes its place. When
+ * still-green is killed this one stays, as the newest of its key, so an older pass does not answer.
+ */
+function markUnfinished(
+  folder: string,
+  known: () => Pick<Run, "id" | "tool" | "project" | "cwd" | "plan" | "tier" | "at" | "fresh">,
+  { key, inputs }: Question,
+  load: number,
+): string | null {
+  const nothing = { ms: 0, load: [load, load] as [number, number], exit: null, signal: null, report: null };
+  const worth = { key, reusable: false, why: "it was stopped or still runs", parts: inputs?.parts ?? null };
+  try {
+    return writeRecord(folder, buildRecord({ ...known(), ...nothing, ...worth, verdict: "stopped" }));
+  } catch {
+    // A store in trouble is named when the record cannot be written.
+    return null;
+  }
 }
 
 /** The first reason. `still-green why` names them all. */

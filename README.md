@@ -76,6 +76,7 @@ Another worktree on the same machine has the same inputs when all of these are e
 In doubt the command runs. That is so when
 
 - something failed on the same inputs before, in this command or another one, even if it passed since;
+- the last run of this command on the same inputs was stopped, or proved too little to be reused. For `vitest run` that holds while the run lasts and after SIGKILL to still-green, too;
 - a file that git ignores is not declared, a link leaves the checkout, or git cannot vouch for the files (a submodule that is not clean, a nested repository, a filter, converted line ends, `core.filemode=false`);
 - a test file is large, ran no test, or reached another machine over TCP or UDP;
 - a file was written during the run and is no output, even if its content is the same as before, or one came and went in a folder where no output is made;
@@ -99,7 +100,8 @@ still-green cannot see everything a test depends on. These stay open:
 - an edit that keeps a file's size and puts its old time back within the same second, which git does not notice;
 - state an earlier test left behind, empty folders, and services on the same machine;
 - connections made by a program that a test starts, and names a test only looks up in DNS;
-- a failure in a run whose still-green was ended by SIGKILL: it leaves no mark, so an older pass still holds. The same goes for a failure that Vitest had not reported yet when it was stopped;
+- a failure that a stopped run had not reported yet: passes of other commands on the same inputs still hold;
+- a `node --test` run whose still-green was ended by SIGKILL: it leaves no mark, so every older pass still holds;
 - the time a file was written, for a test that compares such times;
 - a failure seen only on another machine. Records are meant for one machine: do not share their folder between two.
 
@@ -132,7 +134,7 @@ Records are kept for 30 days and up to 200 MB per project.
 | `red` | The command ended with another code or crashed, or a file failed. |
 | `empty` | The command ended 0, but no test ran. |
 | `partial` | The command ended 0 without a whole report. |
-| `stopped` | A signal stopped the run. |
+| `stopped` | A signal stopped the run, or a `vitest run` has not ended. |
 
 [`src/record.ts`](src/record.ts) describes every field.
 A record never holds output, error messages, environment values, or the value of an option still-green does not know.

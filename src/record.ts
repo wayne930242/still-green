@@ -13,7 +13,7 @@ import { tierOf } from "./tiers.ts";
  * - `red`: ended with another code, crashed, or a file failed.
  * - `empty`: ended 0 and no test decided anything.
  * - `partial`: ended 0 without a whole report.
- * - `stopped`: asked to stop from outside.
+ * - `stopped`: asked to stop from outside. A Vitest run also has it until its end.
  */
 export type Verdict = "green" | "red" | "empty" | "partial" | "stopped";
 
@@ -36,7 +36,7 @@ export interface RunRecord {
   at: string;
   ms: number;
   verdict: Verdict;
-  /** What the caller got. */
+  /** What the caller got; null after a signal and before the end. */
   exit: number | null;
   signal: string | null;
   what: {
