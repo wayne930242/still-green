@@ -243,6 +243,16 @@ for (const major of [3, 4])
         assert.equal(lookup("net.test.js"), 75);
       });
     }
+    await t.test("a worker without its events channel cannot prove a pass", () => {
+      configure("env: { STILL_GREEN_EVENTS: '' }");
+      assert.equal(pass("a.test.js").reusable, false);
+    });
+    await t.test("a CLI output file still has per-file results", () => {
+      configure();
+      const row = pass("a.test.js", "--reporter=json", `--outputFile=${join(w.temp, "results.json")}`);
+      assert.equal(row.reusable, false);
+      assert.equal(row.counts?.tests, 1);
+    });
     const outside = (name: string) => JSON.stringify(join(w.temp, name));
     for (const [name, value, source] of [
       ["envDir", outside(""), ""],
