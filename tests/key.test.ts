@@ -354,6 +354,17 @@ function submodule(w: Repo) {
   assert.deepEqual(look(w).faults, [], "a clean submodule is fine");
 }
 
+test("a submodule nobody checked out is no fault, and differs from one that is there", (t) => {
+  const w = repo(t, { "a.txt": "1" });
+  submodule(w);
+  const there = look(w).hash;
+  rmSync(join(w.cwd, "sub"), { recursive: true, force: true });
+  mkdirSync(join(w.cwd, "sub"));
+  const { faults, hash } = look(w);
+  assert.deepEqual(faults, []);
+  assert.notEqual(hash, there);
+});
+
 test("without git, or without a commit, nothing is known of the inputs", (t) => {
   const w = repo(t);
   rmSync(join(w.cwd, ".git"), { recursive: true, force: true });

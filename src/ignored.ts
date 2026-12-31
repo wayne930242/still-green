@@ -17,6 +17,8 @@ export interface Ignored {
   builds: string[];
   /** Declared outputs that lie in those. */
   spare: string[];
+  /** The files among the declared inputs, and the `.env` files. */
+  read: string[];
   has: (file: string) => boolean;
   /** A file of git's, an input or a `.env` file that was written at that time or later, or null. */
   touched: (since: number) => string | null;
@@ -140,5 +142,5 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
   };
   const spare = outputs.filter((output) => builds.some((build) => build !== output && within(build, output)));
   const digests = { inputs: content.digest("hex"), secrets: secrets.digest("hex") };
-  return { ...digests, modules, builds, spare, has, touched, holds, faults };
+  return { ...digests, modules, builds, spare, read, has, touched, holds, faults };
 }

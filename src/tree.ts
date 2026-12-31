@@ -4,6 +4,7 @@ import {
   copyFileSync,
   lstatSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -136,6 +137,11 @@ function read(folder: string, env: NodeJS.ProcessEnv, index: string, isRoot = fa
   for (const [path, { mode, oid }] of files) {
     if (mode === link && leaves(root, join(root, path))) faults.push(`link ${path} leaves the checkout`);
     if (mode !== submodule) continue;
+    if (!changed.has(path) && readdirSync(join(root, path)).length === 0) {
+      // Not checked out, as in a new clone or worktree. Its files count once they are there.
+      files.set(path, { mode, oid: blob(Buffer.from(`${oid} is not checked out`)) });
+      continue;
+    }
     const inner = changed.has(path) ? null : cleanSubmodule(join(root, path), env, oid);
     if (inner === null) faults.push(`submodule ${path} is not clean`);
     else {
@@ -209,6 +215,17 @@ function gitIn(cwd: string, given: NodeJS.ProcessEnv, ours: NodeJS.ProcessEnv = 
     if (status !== 0 || stderr.trim() !== "") throw new Error(`git ${args[0]}: ${stderr.trim().split("\n")[0]}`);
     return stdout;
   };
+}
+
+/** The files in a folder's checkout that match these patterns, tracked or not; none where git knows no checkout. */
+export function filesNamed(folder: string, env: NodeJS.ProcessEnv, patterns: string[]): string[] {
+  try {
+    const top = gitIn(folder, env)(["rev-parse", "--show-toplevel"]).trimEnd();
+    const asked = ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...patterns];
+    return zeros(gitIn(top, env)(asked)).map((path) => join(top, path));
+  } catch {
+    return [];
+  }
 }
 
 const zeros = (text: string) => text.split("\0").filter(Boolean);

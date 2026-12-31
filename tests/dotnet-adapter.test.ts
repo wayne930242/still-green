@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { arch } from "node:os";
 import { delimiter, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { variable } from "../src/which.ts";
@@ -36,10 +47,12 @@ if (verb === "--version") { say(1, told("sdk", "8.0.131")); process.exit(); }
 if (verb === "--list-runtimes") { say(1, told("runtimes", "Microsoft.NETCore.App 8.0.31 [/x]")); process.exit(); }
 appendFileSync(process.env.COUNT + "/ran", JSON.stringify([verb, ...words]) + "\\n");
 if (verb !== "test") process.exit();
+if ("A:B" in process.env) say(1, "A:B is " + process.env["A:B"]);
 const value = (name) => words[words.indexOf(name) + 1];
 const has = (name) => words.includes(name);
-const target = words.find((word, i) => !word.startsWith("-") && !/^--(results-directory|logger|filter|collect|environment)$/.test(words[i - 1] ?? ""));
-const home = resolve(target?.endsWith("proj") ? dirname(target) : (target ?? "."));
+const target = words.find((word, i) => !word.startsWith("-") && !/^--(results-directory|logger|filter|collect|environment|arch)$/.test(words[i - 1] ?? ""));
+// Of a solution it runs the tests of T.
+const home = resolve(target?.endsWith("proj") ? dirname(target) : target?.endsWith(".sln") ? "T" : (target ?? "."));
 const [bin, obj] = [join(home, "bin"), join(home, "obj")];
 const [source, built] = [join(home, "Tests.cs"), join(bin, "Debug", "net8.0", "T.dll")];
 if (!has("--no-build")) {
@@ -66,6 +79,17 @@ if (told("scenario") === "stop") {
   setTimeout(() => {}, 20_000);
 } else {
   scenarios.forEach((word, i) => {
+    let began = start;
+    if (i > 0 && told("late")) {
+      // The next project is built after the tests of the one before.
+      const late = resolve("U", "bin", "Debug", "net8.0", "U.dll");
+      mkdirSync(dirname(late), { recursive: true });
+      mkdirSync(resolve("U", "obj"), { recursive: true });
+      writeFileSync(late, String(process.pid));
+      writeFileSync(resolve("U", "obj", "U.csproj.FileListAbsolute.txt"), told("late") === "listed" ? late + "\\n" : "");
+      pause(5);
+      began = new Date().toISOString();
+    }
     const [, how, name] = /^(?:(lost|cut|blind|dropped|odbc):)?(.*)$/.exec(word);
     const file = (ending) => join(process.env.FIXTURES, name + ending);
     if (trace && how !== "blind") {
@@ -81,10 +105,11 @@ if (told("scenario") === "stop") {
     }
     say(2, "a word on stderr " + i);
     if (!logger || how === "lost") return;
-    let report = readFileSync(file(".trx"), "utf8").replaceAll("@BIN@", bin).replace(/ start="[^"]*"/, ' start="' + start + '"');
+    let report = readFileSync(file(".trx"), "utf8").replaceAll("@BIN@", bin).replace(/ start="[^"]*"/, ' start="' + began + '"');
     if (how === "cut") report = report.slice(0, -20);
     const path = join(results, prefix + "_net8.0_2026123119044" + i + ".trx");
     mkdirSync(results, { recursive: true });
+    if (told("attaches")) writeFileSync(join(results, "attached.txt"), "x");
     writeFileSync(path, report);
     say(1, "Results File: " + path);
   });
@@ -135,6 +160,59 @@ function fake(t: TestContext, files: Record<string, string> = {}, config = {}) {
   };
 }
 
+/** Several projects in layers, with linked files, settings and a target for all of them, and a solution. */
+const large: Record<string, string> = {
+  "Directory.Build.props": `<Project>
+  <!-- Not ..\\shared, and no $(HOME) either. -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <BuildDir>$(MSBuildThisFileDirectory)build/</BuildDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Some.Rules" PrivateAssets="all" />
+    <None Include="$(BuildDir)notice.txt" Link="notice.txt" CopyToOutputDirectory="Always" />
+  </ItemGroup>
+</Project>`,
+  "Directory.Build.targets": `<Project>
+  <Target Name="ListSources" AfterTargets="Build" Condition="'$(IsPackable)' != 'false'">
+    <PropertyGroup>
+      <SourceList>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', 'obj', 'sources.txt'))</SourceList>
+    </PropertyGroup>
+    <ItemGroup>
+      <Listed Include="@(Compile->'%(Filename)')" Condition="!$([System.String]::Copy('%(Filename)').EndsWith('.g'))" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(SourceList)" Lines="@(Listed, '%0A')" Overwrite="true" />
+    <Message Text="[$([System.DateTime]::UtcNow.Year)] wrote $(SourceList.Replace('\\', '/'))" />
+  </Target>
+</Project>`,
+  "Directory.Packages.props": `<Project>
+  <PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>
+  <ItemGroup><PackageVersion Include="Some.Rules" Version="1.2.0" /></ItemGroup>
+</Project>`,
+  "All.sln": `Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Lib", "src\\core\\Lib\\Lib.csproj", "{00000000-0000-0000-0000-000000000001}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "T", "T\\T.csproj", "{00000000-0000-0000-0000-000000000002}"
+EndProject
+`,
+  "build/notice.txt": "x",
+  "icon.png": "x",
+  "samples/one.txt": "x",
+  "src/core/Lib/Lib.csproj": `<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Remove="Drafts/**" />
+    <EmbeddedResource Include="Texts\\**\\*.json" LogicalName="%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="..\\..\\..\\icon.png" Pack="true" PackagePath="\\" />
+  </ItemGroup>
+</Project>`,
+  "T/T.csproj": project(`<ItemGroup>
+    <ProjectReference Include="..\\src\\core\\Lib\\Lib.csproj" />
+    <Compile Include="../src/core/Lib/Helper.cs" Link="Helper.cs" />
+    <None Include="../samples/one.txt" Link="samples/one.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>`),
+  "src/core/Lib/Helper.cs": "// good",
+};
+
 /** The stand-in needs a program without an ending in its name. */
 const withFake = { skip: !posix && "Windows starts no script as a program" };
 
@@ -184,6 +262,22 @@ test("dotnet test: after 2>&1 the lines keep their order", withFake, (t) => {
   ]);
 });
 
+test("dotnet test: after 2>&1 a variable keeps a name that is none to a shell", withFake, (t) => {
+  const w = fake(t);
+  // Without a shell on the way here, which would lose it before still-green begins.
+  const file = join(w.temp, "both");
+  const both = openSync(file, "w");
+  const words = [join(import.meta.dirname, "..", "src", "cli.ts"), "dotnet", "test", "T"];
+  const { status } = spawnSync(node, words, {
+    cwd: w.cwd,
+    env: { ...w.env, "A:B": "1" },
+    stdio: ["ignore", both, both],
+  });
+  closeSync(both);
+  assert.equal(status, 0);
+  assert.match(readFileSync(file, "utf8"), /^A:B is 1$/m);
+});
+
 test("dotnet test: a pass holds while its inputs and its build are the same", withFake, async (t) => {
   const w = fake(t);
   w.tell("assets", JSON.stringify({ project: { frameworks: { "net8.0": { dependencies: {} } } } }));
@@ -197,7 +291,7 @@ test("dotnet test: a pass holds while its inputs and its build are the same", wi
   const built = join(w.cwd, "T", "bin", "Debug", "net8.0");
   await t.test("the build of another configuration beside it says nothing", () => {
     w.write("T/bin/Release/net8.0/T.dll", "x");
-    w.write("T/obj/Release/net8.0/T.dll", "x");
+    w.write("T/obj/Release/net8.0/T.pdb", "x");
     assert.equal(w.lookup("T"), 0, w.said());
   });
   for (const [name, change] of [
@@ -248,9 +342,35 @@ test("dotnet test: a pass holds while its inputs and its build are the same", wi
       assert.equal(w.lookup("T"), 75);
     }
   });
-  await t.test("a project in noReuse", () => {
-    const w = fake(t, {}, { noReuse: ["T"] });
-    assert.match(w.pass("T").why ?? "", /^T\/App\.\w+ is in noReuse/);
+  await t.test("a file the tests leave in the bin of another project", () => {
+    const w = fake(t, { "App/App.csproj": project() });
+    w.write("App/bin/Debug/net8.0/App.dll", "x");
+    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
+    w.tell("writes", "../../../../App/bin/Debug/net8.0/app.db");
+    const again = w.wrapped(["--fresh", "to leave a file", "dotnet", "test", "T"]);
+    assert.equal(again.code, 0, again.err);
+    assert.match(w.last().why ?? "", /^the tests wrote App\/bin\/Debug\/net8\.0\/app\.db/);
+    assert.equal(w.lookup("T"), 75);
+  });
+  await t.test("a project that is built after the tests of another one", () => {
+    const w = fake(t, { "U/U.csproj": project() });
+    w.tell("scenario", "pass+pass");
+    w.tell("late", "listed");
+    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
+    assert.equal(w.lookup("T"), 0, w.said());
+    w.tell("late", "by a test");
+    assert.equal(w.wrapped(["--fresh", "to see it", "dotnet", "test", "T"]).code, 0);
+    assert.match(w.last().why ?? "", /^the tests wrote U\/bin\/Debug\/net8\.0\/U\.dll/);
+  });
+  for (const path of ["T", "T/Tests.cs", "T/Database"])
+    await t.test(`${path} in noReuse`, () => {
+      const w = fake(t, { "T/Database/Some.cs": "// good" }, { noReuse: [path] });
+      assert.match(w.pass("T").why ?? "", /^T\/App\.\w+ is in noReuse/);
+      assert.equal(w.lookup("T"), 75);
+    });
+  await t.test("another project in noReuse", () => {
+    const w = fake(t, { "Other/Some.cs": "// good" }, { noReuse: ["Other/Some.cs"] });
+    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
   });
 });
 
@@ -279,7 +399,53 @@ test("dotnet test: old binaries prove nothing about new sources", withFake, asyn
     utimesSync(file, now, now);
     assert.equal(w.run("T").code, 1);
   });
+  await t.test("a build copied from another checkout, which MSBuild takes for up to date", () => {
+    const w = fake(t);
+    // As the compiler writes it into an assembly; that of the stand-in is the source.
+    const from = (folder: string) =>
+      `// RSDS${"-".repeat(20)}${join(folder, "T", "obj", "Debug", "net8.0", "T.pdb")}\0`;
+    w.write("T/obj/Debug/net8.0/T.dll", "x");
+    w.write("T/Tests.cs", from(w.cwd));
+    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
+    for (const text of [from(w.temp), "// nothing about its place"]) {
+      w.write("T/Tests.cs", text);
+      assert.match(w.pass("T").why ?? "", /^T\/bin\/Debug\/net8\.0\/T\.dll was built in another place/);
+      assert.equal(w.lookup("T"), 75);
+    }
+  });
+  await t.test("a declared input that came with an old time", () => {
+    const w = fake(t, { ".gitignore": `${ignore}gen/\n`, "T/gen/Client.cs": "// one" }, { inputs: ["T/gen"] });
+    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
+    comes(w, "T/gen/Client.cs", "// two");
+    assert.match(w.pass("T").why ?? "", /^T\/gen\/Client\.cs came with a time older than the build/);
+    assert.equal(w.lookup("T"), 75);
+  });
+  await t.test("a file of a submodule that came with an old time", () => {
+    const w = fake(t);
+    const source = join(w.temp, "source");
+    mkdirSync(source);
+    w.gitIn(source, "init", "-q");
+    writeFileSync(join(source, "a.cs"), "// one");
+    w.gitIn(source, "add", "a.cs");
+    w.gitIn(source, "commit", "-qm", "x");
+    w.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "sub");
+    w.gitIn(join(w.cwd, "sub"), "config", "core.filemode", "true");
+    w.commit();
+    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
+    comes(w, "sub/a.cs", "// one");
+    const again = w.wrapped(["--fresh", "to see it", "dotnet", "test", "T"]);
+    assert.equal(again.code, 0, again.err);
+    assert.match(w.last().why ?? "", /^sub\/a\.cs came with a time older than the build/);
+  });
 });
+
+/** Moves a file into place that has an old time, as an archive or `cp -p` gives it. */
+function comes(w: ReturnType<typeof fake>, name: string, text: string) {
+  const other = join(w.temp, "moved");
+  writeFileSync(other, text);
+  utimesSync(other, 1_700_000_000, 1_700_000_000);
+  renameSync(other, join(w.cwd, name));
+}
 
 test("dotnet test: what lies outside the checkout counts or rules out reuse", withFake, async (t) => {
   const packages = (version: string, path: string) =>
@@ -335,8 +501,16 @@ test("dotnet test: what lies outside the checkout counts or rules out reuse", wi
     assert.equal(w.lookup("T"), 75);
   });
   await t.test("a property in Directory.Build.rsp", () => {
-    const w = fake(t, { "Directory.Build.rsp": "-p:Some=1" });
-    assert.match(w.pass("T").why ?? "", /Directory\.Build\.rsp sets a property/);
+    const w = fake(t, { "Directory.Build.rsp": "# none here: -p:Other=1\n-nologo -p:Some=1" });
+    assert.match(w.pass("T").why ?? "", /Directory\.Build\.rsp sets -p:Some$/);
+    w.write("Directory.Build.rsp", "-nologo -m:1\n");
+    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
+  });
+  await t.test("the runtime of another machine", () => {
+    const own = arch() === "ia32" ? "x86" : arch();
+    const w = fake(t);
+    assert.equal(w.pass("T", "--arch", own).reusable, true, w.last().why ?? "");
+    assert.match(w.pass("T", "--arch", own === "x64" ? "arm64" : "x64").why ?? "", /runtime of another machine/);
   });
   await t.test("Directory.Build.props above the checkout", () => {
     const w = fake(t);
@@ -346,18 +520,80 @@ test("dotnet test: what lies outside the checkout counts or rules out reuse", wi
   for (const [name, more, why] of [
     ["a reference", `<ItemGroup><ProjectReference Include="..\\..\\temp" /></ItemGroup>`, /outside the checkout/],
     ["coverage", `<PropertyGroup><CollectCoverage>true</CollectCoverage></PropertyGroup>`, /more than an answer/],
+    ["single quotes", `<ItemGroup><Reference Include='..\\..\\shared\\Foo.dll' /></ItemGroup>`, /outside the checkout/],
+    [
+      "a line break",
+      `<ItemGroup><None Include="a.txt;\n ..\\..\\shared\\Foo.dll" /></ItemGroup>`,
+      /outside the checkout/,
+    ],
+    ["a path from an unknown folder", hint("$(SolutionDir)..\\shared\\Foo.dll"), /may lie outside the checkout/],
+    ["a path from the environment", hint("$(SharedLibs)\\Foo.dll"), /takes SharedLibs from the environment/],
+    ["a part of a variable", hint("$(SharedLibs.TrimEnd('/'))/Foo.dll"), /takes SharedLibs from the environment/],
+    ["a binary of another build", hint("..\\Lib\\bin\\Debug\\net8.0\\Lib.dll"), /which another build made/],
+    ["a command", `<Target Name="X"><Exec Command="cp ../../shared/Foo.dll ." /></Target>`, /outside the checkout/],
+    ["a file of another kind", `<Import Project="more.xml" />`, /takes in more\.xml, which still-green does not read/],
+    [
+      "references that are not built",
+      `<PropertyGroup><BuildProjectReferences>false</BuildProjectReferences></PropertyGroup>`,
+      /leaves out the build/,
+    ],
   ] as const)
     await t.test(`${name} in the project file`, () => {
       const w = fake(t, { "T/T.csproj": project(more) });
+      w.env.SharedLibs = shared(w);
       assert.match(w.pass("T").why ?? "", why);
       assert.equal(w.lookup("T"), 75);
     });
+  for (const [name, text, why] of [
+    ["an import", `<Import Project="..\\shared\\common.props" />`, /^Directory\.Build\.props names .* outside/],
+    ["a search", `<Import Project="$([MSBuild]::GetPathOfFileAbove('common.props'))" />`, /not in the checkout/],
+  ] as const)
+    await t.test(`${name} in Directory.Build.props`, () => {
+      const w = fake(t, { "Directory.Build.props": `<Project>${text}</Project>` });
+      shared(w);
+      assert.match(w.pass("T").why ?? "", why);
+      assert.equal(w.lookup("T"), 75);
+    });
+  await t.test("a search that ends in the checkout, and a path in a comment", () => {
+    const above = `$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))`;
+    const w = fake(t, {
+      "Directory.Build.props": `<Project><!-- <Import Project="..\\shared\\common.props" /> --></Project>`,
+      "T/Directory.Build.props": `<Project><Import Project="${above}" /></Project>`,
+    });
+    shared(w);
+    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
+  });
   await t.test("a property on the command line, whose value stays hidden", () => {
     const w = fake(t);
     const row = w.pass("T", "-p:Password=secret");
     assert.match(row.why ?? "", /MSBuild property/);
     assert.doesNotMatch(JSON.stringify(row), /secret/);
   });
+});
+
+const hint = (path: string) =>
+  `<ItemGroup><Reference Include="Foo"><HintPath>${path}</HintPath></Reference></ItemGroup>`;
+
+/** A folder beside the checkout. */
+function shared(w: ReturnType<typeof fake>) {
+  const folder = join(w.cwd, "..", "shared");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "Foo.dll"), "x");
+  writeFileSync(join(folder, "common.props"), "<Project />");
+  return folder;
+}
+
+test("dotnet test: a solution of many projects, with rules of its own, keeps its reuse", withFake, async (t) => {
+  const w = fake(t, large);
+  // A submodule nobody checked out, as in a new worktree.
+  mkdirSync(join(w.cwd, "apps", "other"), { recursive: true });
+  w.git("update-index", "--add", "--cacheinfo", `160000,${w.git("rev-parse", "HEAD")},apps/other`);
+  w.git("commit", "-qm", "x");
+  for (const words of [["T"], ["T/T.csproj", "--filter", "FullyQualifiedName~App"], ["All.sln", "-c", "Debug"]])
+    await t.test(words.join(" "), () => {
+      assert.equal(w.pass(...words).reusable, true, w.last().why ?? "");
+      assert.equal(w.lookup(...words), 0, w.said());
+    });
 });
 
 test("dotnet test: a run that connected is not reused", withFake, async (t) => {
@@ -429,13 +665,34 @@ test("dotnet test: reports and collectors the caller asked for", withFake, async
     assert.doesNotMatch(run.out, /Results File/);
     assert.equal(w.last().counts?.tests, 8);
     assert.equal(w.last().reusable, false);
-    assert.deepEqual(w.bytes(results), {});
+    assert.ok(!existsSync(results));
+    mkdirSync(results);
+    w.run("T", "--logger", "html;LogFileName=x.html");
+    assert.ok(existsSync(results), "a folder that was there before stays");
     rmSync(results, { recursive: true });
+  });
+  await t.test("what tests of another framework attach stays where the command puts it", () => {
+    const nunit = project(`<ItemGroup><PackageReference Include="NUnit" Version="4.2.2" /></ItemGroup>`);
+    const w = fake(t, { "T/T.csproj": nunit }, { outputs: ["**/TestResults"] });
+    const results = join(w.cwd, "T", "TestResults");
+    const run = w.run("T");
+    assert.doesNotMatch(run.out, /Results File/);
+    assert.equal(w.last().reusable, true, w.last().why ?? "");
+    assert.ok(!existsSync(results));
+    w.tell("attaches", "yes");
+    assert.equal(w.wrapped(["--fresh", "to attach", "dotnet", "test", "T"]).code, 0);
+    assert.deepEqual(Object.keys(w.bytes(results)), [join(results, "attached.txt")]);
   });
   await t.test("a logger for people changes nothing", () => {
     assert.equal(w.pass("T", "--logger", "console;verbosity=detailed").reusable, true, w.last().why ?? "");
   });
-  for (const words of [["--collect", "XPlat Code Coverage"], ["--blame"], ["--diag", "log.txt"], ["-o", "out"]])
+  for (const words of [
+    ["--collect", "XPlat Code Coverage"],
+    ["--blame"],
+    ["--diag", "log.txt"],
+    ["-o", "out"],
+    ["--", "NUnit.TestOutputXml=out"],
+  ])
     await t.test(words.join(" "), () => {
       w.pass("T", ...words);
       assert.equal(w.last().reusable, false);
@@ -470,9 +727,42 @@ test("dotnet: what cannot be read gives the exit code and the time only", withFa
       "<Project><PropertyGroup><EnableMSTestRunner>true</EnableMSTestRunner></PropertyGroup></Project>",
     );
     assert.match(w.why("test", "T"), plain);
+    rmSync(join(w.cwd, "Directory.Build.props"));
+  });
+  const group = (text: string) => `<Project><PropertyGroup>${text}</PropertyGroup></Project>`;
+  const loggers = `<RunSettings><LoggerRunSettings><Loggers><Logger friendlyName="trx" /></Loggers></LoggerRunSettings></RunSettings>`;
+  for (const [name, files, env] of [
+    ["a logger in the project", { "T/T.csproj": group("<VSTestLogger>trx</VSTestLogger>") }],
+    [
+      "a results folder above it",
+      { "Directory.Build.props": group("<VSTestResultsDirectory>r</VSTestResultsDirectory>") },
+    ],
+    ["settings above it", { "Directory.Build.targets": group("<VSTestCLIRunSettings>a=b</VSTestCLIRunSettings>") }],
+    ["a logger in the environment", {}, { VSTestLogger: "trx" }],
+    ["a file of settings in the environment", {}, { RunSettingsFilePath: "x.runsettings" }],
+    [
+      "a file of settings that an imported file names",
+      {
+        "Directory.Build.props": `<Project><Import Project="eng/Testing.props" /></Project>`,
+        "eng/Testing.props": group(
+          "<RunSettingsFilePath>$(MSBuildThisFileDirectory)loggers.runsettings</RunSettingsFilePath>",
+        ),
+        "eng/loggers.runsettings": loggers,
+      },
+    ],
+    ["the SDK of the other platform", { "eng/Testing.props": `<Project><Sdk Name='MSTest.Sdk' /></Project>` }],
+  ] as [string, Record<string, string>, NodeJS.ProcessEnv?][])
+    await t.test(`${name}: the command as it is`, () => {
+      const w = fake(t, files);
+      Object.assign(w.env, env);
+      assert.match(w.why("test", "T"), plain);
+      assert.equal(w.run("T").code, 0);
+      assert.ok(readFileSync(join(w.temp, "ran"), "utf8").endsWith('["test","T"]\n'));
+    });
+  await t.test("a logger as a property: the command as it is", () => {
+    assert.match(w.why("test", "T", "-p:VSTestLogger=trx"), plain);
   });
   await t.test("no option of the runner is taken for a value of ours", () => {
-    rmSync(join(w.cwd, "Directory.Build.props"));
     assert.match(w.why("test", "T", "-v", "q", "-m:1", "--disable-build-servers", "/nologo"), /no run of this command/);
   });
 });
@@ -503,6 +793,12 @@ public class Net {
   [Fact] public void Connects() {
     using var client = new TcpClient();
     if (File.Exists("connect.txt")) try { client.Connect("127.0.0.1", 9); } catch (SocketException) { }
+  }
+  [Fact] public void Pipes() { if (File.Exists("pipe.txt")) Pipe(); }
+  // In a method of its own, since .NET loads what a method names before it begins.
+  static void Pipe() {
+    using var pipe = new System.IO.Pipes.NamedPipeClientStream("still-green-none");
+    try { pipe.Connect(100); } catch (TimeoutException) { }
   }
 }
 `;
@@ -545,9 +841,11 @@ test("the real dotnet test", async (t) => {
     return last();
   };
   await t.test("the first run builds, and its pass holds", () => {
-    const row = pass();
-    assert.equal(row.verdict, "green");
-    assert.deepEqual(row.counts, { files: 2, tests: 5, failed: 0, skipped: 1 });
+    const result = run();
+    assert.equal(result.code, 0, result.out + result.err);
+    const row = last();
+    assert.equal(row.verdict, "green", result.err);
+    assert.deepEqual(row.counts, { files: 2, tests: 6, failed: 0, skipped: 1 });
     assert.deepEqual(
       row.files.map(([file, , , , , project]) => [file, project]),
       [
@@ -595,6 +893,13 @@ test("the real dotnet test", async (t) => {
     w.write("T/connect.txt", "yes");
     const row = pass();
     assert.match(row.why ?? "", /opened a connection/);
+    assert.equal(lookup(), 75);
+  });
+  await t.test("a named pipe, which is no socket on Windows", () => {
+    for (const folder of ["T", "T/bin/Debug/net8.0"]) rmSync(join(w.cwd, folder, "connect.txt"));
+    assert.equal(pass().reusable, true, last().why ?? "");
+    w.write("T/pipe.txt", "yes");
+    assert.match(pass().why ?? "", posix ? /opened a connection/ : /loaded System\.IO\.Pipes/);
     assert.equal(lookup(), 75);
   });
   await t.test("a build that fails", () => {

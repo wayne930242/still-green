@@ -77,7 +77,7 @@ In doubt the command runs. That is so when
 
 - something failed on the same inputs before, in this command or another one, even if it passed since;
 - the last run of this command on the same inputs was stopped, or proved too little to be reused. For `vitest run` and `dotnet test` that holds while the run lasts and after SIGKILL to still-green, too;
-- a file that git ignores is not declared, a link leaves the checkout, or git cannot vouch for the files (a submodule that is not clean, a nested repository, a filter, converted line ends, `core.filemode=false`);
+- a file that git ignores is not declared, a link leaves the checkout, or git cannot vouch for the files (a submodule that is checked out and not clean, a nested repository, a filter, converted line ends, `core.filemode=false`);
 - a test file is large, ran no test, or reached another machine over TCP or UDP;
 - a file was written during the run and is no output, even if its content is the same as before, or one came and went in a folder where no output is made;
 - `NODE_OPTIONS` holds a quote;
@@ -176,8 +176,14 @@ Use `outputs` only for files they never read, such as a report or a write-only `
 `dotnet test [<project or solution>] [--filter …]` is tested with xunit 2.
 Every other framework with a VSTest adapter, such as NUnit or MSTest, is read through the same report (TRX).
 A record names a test class like a file in its project's folder, such as `tests/App.Tests/App.OrderTests`, so `noReuse` can name the project's folder.
+A report does not tell in which file a class stands: a file or folder inside a project counts for the whole project there.
 
-These give only the exit code and time: another SDK than 8, Microsoft.Testing.Platform, `dotnet vstest`, `dotnet run`, a built `.dll` or `.exe`, a folder with several projects or solutions, a solution filter (`.slnf`), runsettings with loggers or data collectors, `--collect` and `--blame` without `--logger trx`, and options still-green cannot read.
+These give only the exit code and time:
+
+- another SDK than 8, Microsoft.Testing.Platform, `dotnet vstest`, `dotnet run`, and a built `.dll` or `.exe`;
+- a folder with several projects or solutions, and a solution filter (`.slnf`);
+- `VSTestLogger`, `VSTestResultsDirectory` or `VSTestCLIRunSettings` in a project, props or targets file, in the environment or as `-p:`, since our words would take their place;
+- runsettings with loggers or data collectors, `--collect` and `--blame` without `--logger trx`, and options still-green cannot read.
 
 **What counts beside the usual inputs:** the SDK that `global.json` selects, the installed runtimes, `NuGet.config` and `.editorconfig` above the checkout, NuGet's settings of the user and the machine, MSBuild's extensions of the user, and the user secrets of the projects.
 
@@ -185,24 +191,29 @@ These give only the exit code and time: another SDK than 8, Microsoft.Testing.Pl
 A pass holds as long as both, and the NuGet packages the projects use, are as the run left them.
 So a pass does not answer in another worktree, or after `bin` was deleted: there the tests run once.
 A build of another configuration beside them does no harm.
-A file the tests write into `bin` rules out reuse, since the next run would find it there; name it in `outputs` if no test reads it.
-A `TestResults` folder that git ignores needs a line in `outputs`, too.
+A file the tests write into the `bin` of any project rules out reuse, since the next run would find it there; name it in `outputs` if no test reads it.
+A `TestResults` folder needs a line in `outputs`, such as `**/TestResults`, unless the only framework is xunit 2.
+Tests of other frameworks may leave files there, so still-green's report goes there too, and is taken out again.
 
 **Reuse needs a run** with
 
 - `--no-build` or `--no-restore`, which test what an earlier build left;
 - an MSBuild property other than `Configuration`, also in `Directory.Build.rsp`, since a build that is up to date does not see it;
-- a source that came with an older time than the build, such as a file moved into place. MSBuild passes over it; `touch` it;
-- a floating package version, or a project file that names a path outside the checkout;
+- a source, a declared input or a submodule's file that came with an older time than the build, such as a file moved into place. MSBuild passes over it; `touch` it;
+- a floating package version;
+- a project, props or targets file that names a path outside the checkout, or one still-green cannot follow: `..` behind a property, a variable of the environment, a search above the file (`GetPathOfFileAbove`) that finds nothing in the checkout, or an import of another kind of file;
+- a `bin` and `obj` copied from another checkout, which MSBuild takes for up to date: delete both. The path the compiler writes into an assembly tells, so one built with `ContinuousIntegrationBuild`, which hides it, is not reused either;
+- a reference to what another build made: a `HintPath` into a `bin` or `obj`, or `BuildProjectReferences` set to false;
+- `--arch` or `--runtime` for another kind of machine;
 - `Directory.Build.props`, `Directory.Build.targets` or `Directory.Packages.props` above the checkout;
-- a logger other than `console`, `--results-directory`, `--output`, `--diag`, or coverage in a project file.
+- a logger other than `console`, `--results-directory`, `--output`, `--diag`, a report NUnit is told to write, or coverage in a project file.
 
 **Connections.** A test that opens any connection, also to a database on the same machine, rules out reuse, and so does one that looks up a name.
 In projects that reuse passes, still-green asks the .NET runtime of the test processes to write its connections to a file (EventPipe, through `DOTNET_` variables that only these processes and what they start get).
 A test process always connects once to `dotnet test`. If that one is missing or the file is cut short, the run is not reused.
 So that the file gets its end, VSTest waits up to five seconds for a test process to finish, not a tenth of a second (`VSTEST_TESTHOST_SHUTDOWN_TIMEOUT`).
 The runtime does not see connections that native code makes.
-A run that loads one of these is therefore not reused: ODBC, OLE DB, Oracle's unmanaged client, the clients of IBM and SAP, Confluent.Kafka, the native gRPC, LDAP (`System.DirectoryServices`), WinHTTP, LibGit2Sharp and, on Windows, SqlClient.
+A run that loads one of these is therefore not reused: ODBC, OLE DB, Oracle's unmanaged client, the clients of IBM and SAP, Confluent.Kafka, the native gRPC, LDAP (`System.DirectoryServices`), WinHTTP, LibGit2Sharp and, on Windows, SqlClient and named pipes.
 Another native client stays open, and so do HTTP/3 and datagrams to an address without a name.
 Name such a project in `noReuse`.
 
@@ -210,7 +221,12 @@ Name such a project in `noReuse`.
 still-green takes that line out, so stdout passes through it.
 On a terminal it touches nothing, and the line stays.
 
-These stay open: a retry that the test framework does not report, a source edited while another build was reading it, and a test that deletes a file in `bin` which its next run needs.
+These stay open:
+
+- a retry that the test framework does not report;
+- a source edited while another build was reading it;
+- a test that starts a program from the `bin` of a project it does not refer to: this command does not build that project;
+- a test that deletes a file in `bin` which its next run needs.
 
 ### Reuse per test file
 

@@ -6,7 +6,7 @@ import type { Plan } from "./adapter.ts";
 import { split } from "./adapters/node.ts";
 import type { Command } from "./child.ts";
 import { milliseconds, type Project } from "./config.ts";
-import { rebuilt } from "./dotnet.ts";
+import { rebuilt, type Tested } from "./dotnet.ts";
 import type { Report } from "./events.ts";
 import { digest, type Inputs, inputsOf, type Parts } from "./key.ts";
 import { pathIn, type Run, type RunRecord, type Verdict, whatOf } from "./record.ts";
@@ -234,20 +234,25 @@ function refusal(
   // A file that ends itself midway passes like this.
   const silent = report.files.find((file) => file.tests === 0);
   if (silent) return `${show(silent.file)} ran no test`;
-  for (const { file, source, binary, began } of report.files) {
+  const tests: Tested[] = [];
+  for (const { file, source, binary, began = 0 } of report.files) {
     const real = existsSync(file) ? realpathSync.native(file) : file;
-    if (inputs?.noReuse.some((path) => [file, real, source ?? file].some((one) => within(path, one))))
-      return `${show(file)} is in noReuse`;
+    // A test class does not tell its file, so any path in a .NET project's folder stands for all its classes.
+    const home = source === undefined ? null : realpathSync.native(dirname(source));
+    const covers = (path: string) =>
+      [file, real, source ?? file].some((one) => within(path, one)) || (home !== null && within(home, path));
+    if (inputs?.noReuse.some(covers)) return `${show(file)} is in noReuse`;
     if (tierOf(pathIn(project, file), project.config) === "large") return `${show(file)} is in the large tier`;
     if (!inputs?.has(source ?? file)) return `${show(file)} is neither in git nor an input`;
     if (binary === undefined) continue;
     const built = existsSync(binary) ? realpathSync.native(binary) : binary;
     if (!after?.build?.holds(built))
       return `${show(binary)} does not lie in the bin of its project, or git does not ignore it`;
-    // The next run would begin with this file, and this one did not.
-    const written = after.build.written(dirname(built), began ?? 0);
-    if (written !== null) return `the tests wrote ${show(written)}: name it in outputs if none of them reads it`;
+    tests.push({ folder: dirname(built), began });
   }
+  // The next run would begin with this file, and this one did not.
+  const written = after?.build?.written(tests) ?? null;
+  if (written !== null) return `the tests wrote ${show(written)}: name it in outputs if none of them reads it`;
   const [reached] = report.reached;
   if (reached !== undefined) return `${show(reached)} reached another machine`;
   if (inputs === null || after === null) return "the inputs could not be read again after the run";
@@ -255,6 +260,9 @@ function refusal(
   const passedOver = after.build?.passedOver() ?? null;
   if (passedOver !== null)
     return `${passedOver} came with a time older than the build, which may have passed over it: touch it`;
+  const elsewhere = after.build?.elsewhere(tests) ?? null;
+  if (elsewhere !== null)
+    return `${elsewhere} was built in another place, or does not tell: delete the bin and obj of its project`;
   if (after.hash !== inputs.hash) return `${differences(inputs.parts, after.parts)} during the run`;
   // An edit that was put back leaves the hash as it was, and yet a test may have read it.
   const touched = after.touched(at.getTime());

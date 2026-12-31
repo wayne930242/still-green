@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { projectFolder } from "../dotnet.ts";
 import type { FileReport, Report } from "../events.ts";
+import { plain } from "../msbuild.ts";
 import { readTrace } from "../nettrace.ts";
 
 /**
@@ -18,9 +19,9 @@ const providers = [
 /** Clients that connect through native code, where the runtime sees nothing. */
 const native =
   /[\\/](System\.Data\.(?:Odbc|OleDb)|System\.DirectoryServices(?:\.\w+)?|System\.Net\.Http\.WinHttpHandler|Oracle\.DataAccess|(?:IBM|Sap)\.Data\.[\w.]+|Confluent\.Kafka|Grpc\.Core|LibGit2Sharp)\.dll/i;
-/** SQL Server's client does so on Windows only. */
-const sqlClient = /[\\/]((?:Microsoft|System)\.Data\.SqlClient)\.dll/i;
-const unseen = process.platform === "win32" ? [native, sqlClient] : [native];
+/** SQL Server's client does so on Windows only, where a named pipe is no socket either. */
+const onWindows = /[\\/]((?:Microsoft|System)\.Data\.SqlClient|System\.IO\.Pipes)\.dll/i;
+const unseen = process.platform === "win32" ? [native, onWindows] : [native];
 
 /** Settings for the end of a `dotnet test` command. They reach the test processes only, not the build. */
 export const traceSettings = (folder: string) =>
@@ -41,6 +42,8 @@ interface Where {
   cwd: string;
   /** The folders VSTest writes its reports into. */
   places: string[];
+  /** Those among them that were not there before. */
+  made: string[];
   /** How the names of our reports begin. */
   mark: string;
   /** The caller asked for this kind of report, so there is none of ours. */
@@ -52,7 +55,7 @@ interface Where {
 }
 
 /** Reads one report per test project and target framework, and the traces of their processes. */
-export function readResults({ cwd, places, mark, trx, since, printed, traced }: Where): Report {
+export function readResults({ cwd, places, made, mark, trx, since, printed, traced }: Where): Report {
   const report: Report = { runtime: null, files: [], failed: [], reached: [], complete: true };
   // Windows may give a folder in its short form (RUNNER~1), and .NET names the long one.
   const top = realpathSync.native(cwd);
@@ -81,6 +84,12 @@ export function readResults({ cwd, places, mark, trx, since, printed, traced }: 
       partial();
     }
     if (own) rmSync(file, { force: true });
+  }
+  for (const place of made) {
+    try {
+      // Only an empty one goes: it came with our report.
+      rmdirSync(place);
+    } catch {}
   }
   if (reports === 0) partial();
   report.files = [...rows.values()];
@@ -142,12 +151,6 @@ function watched(folder: string): { hosts: number; tests: number } | string {
   }
   return { hosts, tests };
 }
-
-const entities: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
-const plain = (value: string) =>
-  value.replace(/&(?:#x([\da-f]+)|#(\d+)|(\w+));/gi, (whole, hex, decimal, name) =>
-    name ? (entities[name] ?? whole) : String.fromCodePoint(hex ? Number.parseInt(hex, 16) : Number(decimal)),
-  );
 
 /** `00:00:01.2345678` in milliseconds. */
 const span = (time = "") => {

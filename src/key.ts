@@ -63,7 +63,7 @@ export function inputsOf(command: Command, project: Project, dotnet = false): In
   const { config } = project;
   const checkout = readCheckout(project.root, command.env);
   const ignored = readIgnored(checkout, project, dotnet);
-  const build = dotnet ? readBuild(command, checkout, ignored.builds, ignored.spare) : null;
+  const build = dotnet ? readBuild(command, checkout, ignored) : null;
   const packages = readPackages(checkout.root, ignored.modules);
   const facts = (config?.facts ?? []).map((fact) => factOf(fact, project.root, command.env));
   const env = environment(command.env, config?.ignoreEnv);

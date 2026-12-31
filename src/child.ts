@@ -41,9 +41,9 @@ export function runChild(
 ): Promise<Ended> {
   return new Promise((resolve) => {
     const filter = hides && !isatty(1) ? lines(hides) : null;
-    // After `2>&1` both streams go into one pipe, or their lines would change places. macOS takes these variables away
-    // from what its own shell starts.
-    const guarded = Object.keys(command.env).some((name) => name.startsWith("DYLD_"));
+    // After `2>&1` both streams go into one pipe, or their lines would change places. The shell that does it may lose
+    // variables: dash those whose names are no names to it, such as `A:B`, and that of macOS the ones of the loader.
+    const guarded = Object.keys(command.env).some((name) => !/^[A-Za-z_]\w*$/.test(name) || name.startsWith("DYLD_"));
     const joined = filter !== null && !windows && !guarded && sameFile(1, 2);
     const [program = "", ...args] = joined ? ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', ...command.argv] : command.argv;
     const how = windows ? forWindows(program, args, command) : { program, args };

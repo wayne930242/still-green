@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, type Stats } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Command } from "./child.ts";
+import type { Ignored } from "./ignored.ts";
+import { harmless, strays, withoutComments } from "./msbuild.ts";
 import { type Checkout, within } from "./tree.ts";
 
 /** What decides how .NET tests end beside the files of the checkout. */
@@ -17,11 +19,19 @@ export interface Build {
   state: Record<string, string>;
   /** Whether a file is among them. */
   holds: (file: string) => boolean;
-  /** A file in a folder among them that was written at that time or later, or null. */
-  written: (folder: string, since: number) => string | null;
+  /** A file in a `bin` that the tests wrote and not the build, or null. */
+  written: (tests: Tested[]) => string | null;
+  /** An assembly of the checkout's own beside the tests that was not built where its project lies, or null. */
+  elsewhere: (tests: Tested[]) => string | null;
   /** A file of the checkout that MSBuild takes for older than what it built, though it is younger, or null. */
   passedOver: () => string | null;
   faults: string[];
+}
+
+/** The folder of a test assembly, and when its tests began. */
+export interface Tested {
+  folder: string;
+  began: number;
 }
 
 /** Variables that make a build or a run give more than an answer, or load what still-green does not know. */
@@ -41,13 +51,15 @@ export function projectFolder(path: string): { folder: string; project: string }
   return null;
 }
 
-/** `builds` are the ignored paths that are or lie in a project's `bin` or `obj`; `spare` those the config calls outputs. */
-export function readBuild(command: Command, checkout: Checkout, builds: string[], spare: string[]): Build {
+export function readBuild(command: Command, checkout: Checkout, { builds, spare, read }: Ignored): Build {
   const { root } = checkout;
   const show = (path: string) => relative(root, path).split(sep).join("/") || ".";
   const faults: string[] = [];
   const state: Record<string, string> = {};
   const built: { path: string; stat: Stats }[] = [];
+
+  const holds = (file: string) => builds.some((path) => within(path, file));
+  const inputs = read.filter((file) => !holds(file));
 
   /** Every file below a path, by size and times: a changed one has another time of change, whoever changed it. */
   const list = (path: string): string[] => {
@@ -93,18 +105,26 @@ export function readBuild(command: Command, checkout: Checkout, builds: string[]
   const contents = [...packages].sort().map((path) => [path, contentOf(path)]);
   if (contents.length > 0) state.packages = digest(JSON.stringify(contents)).slice(0, 12);
 
-  const files = [...checkout.files.keys()].filter((file) => /\.(\w+proj|props|targets|slnx?|rsp)$/i.test(file));
+  const named = new Set([...checkout.files.keys(), ...checkout.inner, ...inputs.map(show)]);
+  const files = [...named].filter((file) => /\.(\w*proj|props|targets|slnx?|rsp)$/i.test(file));
   const settings = new Set<string>();
   const secrets: string[] = [];
   const homes = files.filter((file) => /proj$/i.test(file)).map((file) => dirname(join(root, file)));
   for (const file of files) {
-    const text = contentOf(join(root, file)) ?? "";
-    const away = leading(text, dirname(join(root, file)), /proj$|\.slnx?$/i.test(file) ? [] : homes, root);
-    if (away !== null) faults.push(`${file} names ${away}, outside the checkout`);
-    if (/<(VSTest(Collect|Logger|Blame\w*|Diag|NoBuild)|CollectCoverage)\b[^>]*>\s*(?!false)[^<\s]/i.test(text))
+    const text = withoutComments(contentOf(join(root, file)) ?? "");
+    if (/\.rsp$/i.test(file)) {
+      // Of these MSBuild takes words that nobody typed. A build that is up to date does not see a property among them.
+      if (!/^(Directory\.Build|MSBuild)\.rsp$/i.test(basename(file))) continue;
+      const words = text.replace(/^\s*#.*$/gm, "").split(/\s+/);
+      const word = words.find((each) => each !== "" && !harmless.test(each));
+      if (word !== undefined) faults.push(`${file} sets ${word.split("=", 1)[0]}`);
+      continue;
+    }
+    const folder = dirname(join(root, file));
+    const why = strays(file, text, { folder, homes: /proj$|\.slnx?$/i.test(file) ? [] : homes, root }, command.env);
+    if (why !== null) faults.push(`${file} ${why}`);
+    if (/<(VSTest(Collect|Blame\w*|Diag|NoBuild)|CollectCoverage)\b[^>]*>\s*(?!false)[^<\s]/i.test(text))
       faults.push(`${file} asks for more than an answer`);
-    if (/\.rsp$/i.test(file) && /^\s*"?[-/]{1,2}(p|property):/im.test(text))
-      faults.push(`${file} sets a property, which a build that is up to date does not see`);
     for (const [, id = ""] of text.matchAll(/<UserSecretsId>([^<]+)</gi)) secrets.push(id.trim());
   }
   for (const name of Object.keys(command.env))
@@ -130,18 +150,50 @@ export function readBuild(command: Command, checkout: Checkout, builds: string[]
   });
   const outside = digest(JSON.stringify([versions, [...settings].sort().map((file) => [file, contentOf(file)])]));
 
-  const holds = (file: string) => builds.some((path) => within(path, file));
-  const written = (folder: string, since: number) =>
-    built.find(({ path, stat }) => within(folder, path) && stat.ctimeMs >= since)?.path ?? null;
+  const written = (tests: Tested[]) => {
+    const times = tests.map(({ began }) => began);
+    const [first, last] = [Math.min(...times), Math.max(...times)];
+    // In a solution a later project is built after the tests of an earlier one. MSBuild lists what it put there.
+    const listed = built.filter(({ path }) => path.endsWith(".FileListAbsolute.txt"));
+    const made = new Set(listed.flatMap(({ path }) => (contentOf(path) ?? "").split(/\r?\n/)));
+    const late = built.find(({ path, stat }) => {
+      if (!/(^|\/)bin\//.test(show(path)) || stat.ctimeMs < first) return false;
+      const own = tests.some(({ folder, began }) => within(folder, path) && stat.ctimeMs >= began);
+      return own || stat.ctimeMs >= last || !made.has(path);
+    });
+    return late?.path ?? null;
+  };
+  const elsewhere = (tests: Tested[]) => {
+    // By name, the projects that build it.
+    const own = new Map<string, string[]>();
+    for (const { path } of built) {
+      if (!/(^|\/)obj\/(?!(.*\/)?ref(int)?\/).*(?<!\.resources)\.dll$/i.test(show(path))) continue;
+      const home = projectFolder(path);
+      if (home !== null) own.set(basename(path), [...(own.get(basename(path)) ?? []), home.folder]);
+    }
+    for (const folder of new Set(tests.map((test) => test.folder))) {
+      for (const name of names(folder)) {
+        const homes = own.get(name);
+        if (homes === undefined) continue;
+        const symbols = symbolsOf(join(folder, name));
+        const from = symbols !== null && isAbsolute(symbols) ? dirname(symbols) : null;
+        const place = from !== null && existsSync(from) ? realpathSync.native(from) : from;
+        if (place === null || !homes.some((home) => within(home, place))) return show(join(folder, name));
+      }
+    }
+    return null;
+  };
   const passedOver = () => {
     // MSBuild builds again what has an older time than its source. A file moved into place, or one whose time was put
     // back, keeps an old time, and so the build may be of the file before it.
     const places = new Set<string>();
-    for (const file of checkout.files.keys()) {
-      for (let at = file; at !== "." && !places.has(at); at = posixDirname(at)) places.add(at);
+    for (const file of [...[...checkout.files.keys(), ...checkout.inner].map((name) => join(root, name)), ...inputs]) {
+      // An input may lie outside the checkout.
+      if (!within(root, file)) places.add(file);
+      else for (let at = file; at !== root && !places.has(at); at = dirname(at)) places.add(at);
     }
     const sources = [...places].flatMap((place) => {
-      const stat = lstatSync(join(root, place), { throwIfNoEntry: false });
+      const stat = lstatSync(place, { throwIfNoEntry: false });
       return stat ? [{ place, stat }] : [];
     });
     const byChange = (a: { stat: Stats }, b: { stat: Stats }) => a.stat.ctimeMs - b.stat.ctimeMs;
@@ -151,11 +203,11 @@ export function readBuild(command: Command, checkout: Checkout, builds: string[]
       // Of what was built before this source came, the newest time.
       for (; (made[at]?.stat.ctimeMs ?? Number.POSITIVE_INFINITY) < stat.ctimeMs; at++)
         newest = Math.max(newest, made[at]?.stat.mtimeMs ?? newest);
-      if (stat.mtimeMs <= newest) return place;
+      if (stat.mtimeMs <= newest) return show(place);
     }
     return null;
   };
-  return { outside, state, holds, written, passedOver, faults };
+  return { outside, state, holds, written, elsewhere, passedOver, faults };
 }
 
 /** What differs between the build a pass left and the one there is now, or null. What came to it elsewhere says nothing. */
@@ -166,7 +218,16 @@ export function rebuilt(before: Record<string, string> | undefined, now: Record<
   return changed === "packages" ? "the NuGet packages or settings changed" : `${changed} changed`;
 }
 
-const posixDirname = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".");
+/** Where the build of an assembly put its symbols. The compiler writes the full path into the assembly itself. */
+function symbolsOf(assembly: string): string | null {
+  const bytes = readFileSync(assembly);
+  for (let at = bytes.indexOf("RSDS"); at >= 0; at = bytes.indexOf("RSDS", at + 4)) {
+    // The id of the build and its age stand between the two.
+    const path = bytes.toString("utf8", at + 24, bytes.indexOf(0, at + 24));
+    if (/\.pdb$/i.test(path)) return path;
+  }
+  return null;
+}
 
 const isFolder = (path: string) => lstatSync(path).isDirectory();
 
@@ -218,28 +279,6 @@ function readAssets(file: string) {
   } catch {
     return null;
   }
-}
-
-/**
- * The first path in a file of MSBuild's that leads out of the checkout, or null. `homes` are the folders of the projects
- * that may read the file: most paths in it begin there and not beside it.
- */
-function leading(text: string, folder: string, homes: string[], root: string): string | null {
-  for (const [, quoted, plain] of text.matchAll(/"([^"\n]+)"|>([^<>\n]+)</g)) {
-    for (const part of (quoted ?? plain ?? "").split(";")) {
-      const path = part.trim().replaceAll("\\", "/");
-      if (/\$\((HOME|USERPROFILE|APPDATA|LOCALAPPDATA)\)/i.test(path)) return part.trim();
-      const here = path.replace(/^\$\((MSBuildThisFileDirectory|MSBuildProjectDirectory|ProjectDir)\)\/?/i, "./");
-      const fixed = here.replace(/[^/]*([*?]|\$\(|@\().*$/s, "");
-      if (!/(^|\/)\.\.(\/|$)/.test(fixed) && !isAbsolute(fixed)) continue;
-      const bases = here === path && homes.length > 0 ? homes : [folder];
-      for (const base of bases) {
-        const target = resolve(base, fixed);
-        if (!within(root, target) && existsSync(target)) return part.trim();
-      }
-    }
-  }
-  return null;
 }
 
 /** NuGet's settings of the user and the machine, and the files MSBuild adds to every project of the user. */
