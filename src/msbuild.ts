@@ -310,7 +310,8 @@ function follow(command: string, from: string, place: Place): void {
     const words = /^\/(usr\/)?bin\/[\w.+-]+$/.test(first) ? rest : [first, ...rest];
     for (const word of words) {
       if (word === "/dev/null") continue;
-      const path = word.replace(/^(?:-+\w*:?|\/\w+:|@)(?=\.\.(\/|$)|\/|~)/, "");
+      // An option may stand right before its path.
+      const path = word.replace(/^((-+\w*:?|\/\w+:|@)(?=\.\.(\/|$)|\/|~)|[^/]*[:,](?=\.\.(\/|$)|~))/, "");
       if (/^~|\$\{?[a-z_]|%[a-z_]\w+%/i.test(path))
         throw new Stray(`names ${word} in a command, which only the shell can tell`);
       for (const folder of folders) inside(joined([folder, path]), place, "command");

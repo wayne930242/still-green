@@ -627,6 +627,8 @@ const forms: [string, RegExp | null][] = [
   ["<PostBuildEvent>cp ../../shared/Foo.dll .</PostBuildEvent>", /outside/],
   ["<PreBuildEvent>echo x\n cp ~/shared/Foo.dll .</PreBuildEvent>", /only the shell/],
   [`<Exec Command="cc -I../../shared a.c" />`, /outside/],
+  [`<Exec Command="pack --from-dir:../../shared" />`, /outside/],
+  [`<Exec Command="pack /from:..\\..\\shared a,~/b" />`, /outside/],
   [`<Exec Command="cat &lt;../../shared/Foo.dll &gt;x" />`, /outside/],
   [`<Exec Command="cp @/Foo.dll ." />`, /outside/],
   [`<Exec Command="cd .. &amp;&amp; cp ../shared/Foo.dll ." />`, /outside/],
