@@ -63,7 +63,12 @@ if (told("scenario") === "stop") {
   scenarios.forEach((word, i) => {
     const [, how, name] = /^(?:(lost|cut|blind):)?(.*)$/.exec(word);
     const file = (ending) => join(process.env.FIXTURES, name + ending);
-    if (trace && how !== "blind") writeFileSync(trace.replace("{pid}", String(100 + i)), gunzipSync(readFileSync(file(".nettrace.gz"))));
+    if (trace && how !== "blind") {
+      // VSTest ends a test process that needs longer than this to end by itself, and by then the trace is not written.
+      const patient = Number(process.env.VSTEST_TESTHOST_SHUTDOWN_TIMEOUT ?? 100) > 1000;
+      const events = gunzipSync(readFileSync(file(".nettrace.gz")));
+      writeFileSync(trace.replace("{pid}", String(100 + i)), patient ? events : events.subarray(0, -1000));
+    }
     say(2, "a word on stderr " + i);
     if (!logger || how === "lost") return;
     let report = readFileSync(file(".trx"), "utf8").replaceAll("@BIN@", bin);

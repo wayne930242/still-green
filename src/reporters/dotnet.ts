@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import { projectFolder } from "../dotnet.ts";
 import type { FileReport, Report } from "../events.ts";
 import { readTrace } from "../nettrace.ts";
@@ -27,11 +27,14 @@ export const traceSettings = (folder: string) =>
     "EnableEventPipe=1",
     `EventPipeConfig=${providers.join(",")}`,
     `EventPipeOutputPath=${folder}/{pid}.nettrace`,
-    "EventPipeOutputStreaming=1",
+    // Streaming would hold up the end of the process by a tenth of a second, and VSTest does not wait that long.
+    "EventPipeOutputStreaming=0",
     "EventPipeRundown=0",
   ].map((setting) => `RunConfiguration.EnvironmentVariables.DOTNET_${setting}`);
 
 interface Where {
+  /** The folder the command ran in. */
+  cwd: string;
   /** The folders VSTest writes its reports into. */
   places: string[];
   /** How the names of our reports begin. */
@@ -44,9 +47,20 @@ interface Where {
   traced: boolean;
 }
 
-/** Reads one report per test project and target framework, and the traces of their processes. Never throws. */
-export function readResults({ places, mark, trx, since, printed, traced }: Where): Report {
+/** Reads one report per test project and target framework, and the traces of their processes. */
+export function readResults({ cwd, places, mark, trx, since, printed, traced }: Where): Report {
   const report: Report = { runtime: null, files: [], failed: [], reached: [], complete: true };
+  // Windows may give a folder in its short form (RUNNER~1), and .NET names the long one.
+  const top = realpathSync.native(cwd);
+  const known = new Map<string, Binary>();
+  const here = (path: string) => {
+    const seen = known.get(path);
+    if (seen) return seen;
+    const codeBase = join(cwd, relative(top, existsSync(path) ? realpathSync.native(path) : path));
+    const found = { codeBase, home: projectFolder(codeBase) };
+    known.set(path, found);
+    return found;
+  };
   const partial = () => {
     report.complete = false;
   };
@@ -58,7 +72,7 @@ export function readResults({ places, mark, trx, since, printed, traced }: Where
     if (!own && !(trx && (statSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) >= since)) continue;
     try {
       reports++;
-      tests += readTrx(readFileSync(file, "utf8"), report, rows);
+      tests += readTrx(readFileSync(file, "utf8"), report, rows, here);
     } catch {
       partial();
     }
@@ -73,6 +87,12 @@ export function readResults({ places, mark, trx, since, printed, traced }: Where
     else if (seen.hosts !== reports || seen.tests !== tests) partial();
   }
   return report;
+}
+
+/** A test assembly, and the project it was built from. */
+interface Binary {
+  codeBase: string;
+  home: ReturnType<typeof projectFolder>;
 }
 
 const named = (folder: string, ending: string): string[] => {
@@ -131,7 +151,7 @@ const span = (time = "") => {
 };
 
 /** Adds a report's tests to the rows, one per class, and gives their number. Throws for one that says too little. */
-function readTrx(xml: string, report: Report, rows: Map<string, FileReport>): number {
+function readTrx(xml: string, report: Report, rows: Map<string, FileReport>, here: (path: string) => Binary): number {
   if (!/<\/TestRun>\s*$/.test(xml)) throw new Error("the report is cut short");
   const results: Record<string, string>[] = [];
   const definitions = new Map<string, Record<string, string>>();
@@ -150,13 +170,13 @@ function readTrx(xml: string, report: Report, rows: Map<string, FileReport>): nu
     else total = Number(values.total);
   }
   for (const { testId = "", testName = "", outcome: result = "", duration, resultType } of results) {
-    const { className = "", codeBase = "" } = definitions.get(testId) ?? {};
-    if (className === "" || codeBase === "") throw new Error("a test has no class");
+    const { className = "", codeBase: built = "" } = definitions.get(testId) ?? {};
+    if (className === "" || built === "") throw new Error("a test has no class");
+    const { codeBase, home } = here(built);
     // Beside its rows, a test with data has a result of its own.
     const sum = resultType === "DataDrivenTest";
     const type = className.split(",", 1)[0] ?? "";
     const place = dirname(codeBase);
-    const home = projectFolder(codeBase);
     const file = join(home?.folder ?? place, type);
     const project = `${basename(codeBase).replace(/\.(dll|exe)$/i, "")} (${basename(place)})`;
     const key = JSON.stringify([project, file]);

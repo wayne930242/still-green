@@ -21,7 +21,7 @@ Put it directly in front of the test runner: in front of `npm test` it sees only
 
 ## What stays the same
 
-The command gets its arguments, folder, stdin, stdout and stderr directly.
+The command gets its arguments, folder, stdin, stdout and stderr directly; only the stdout of `dotnet test` [passes through still-green](#net).
 Its exit code is the answer, and when a signal ends it, the same signal ends still-green.
 still-green passes SIGTERM, SIGHUP, SIGINT and SIGQUIT on and waits for the command.
 Ctrl-C and Ctrl-\ in a terminal reach the command from the terminal, so still-green does not send them again.
@@ -173,7 +173,8 @@ Use `outputs` only for files they never read, such as a report or a write-only `
 
 ### .NET
 
-`dotnet test [<project or solution>] [--filter …]` works with xunit, NUnit, MSTest and every other framework that has a VSTest adapter.
+`dotnet test [<project or solution>] [--filter …]` is tested with xunit 2.
+Every other framework with a VSTest adapter, such as NUnit or MSTest, is read through the same report (TRX).
 A record names a test class like a file in its project's folder, such as `tests/App.Tests/App.OrderTests`, so `noReuse` can name the project's folder.
 
 These give only the exit code and time: another SDK than 8, Microsoft.Testing.Platform, `dotnet vstest`, `dotnet run`, a built `.dll` or `.exe`, a folder with several projects or solutions, runsettings with loggers or data collectors, `--collect` and `--blame` without `--logger trx`, and options still-green cannot read.
@@ -182,9 +183,9 @@ These give only the exit code and time: another SDK than 8, Microsoft.Testing.Pl
 
 **`bin` and `obj`** need no line in `still-green.json`.
 A pass holds as long as both, and the NuGet packages the projects use, are as the run left them.
+So a pass does not answer in another worktree, or after `bin` was deleted: there the tests run once.
 A build of another configuration beside them does no harm.
 A `TestResults` folder that git ignores does need a line in `outputs`.
-So a pass does not answer in another worktree, or after `bin` was deleted: there the tests run once.
 
 **Reuse needs a run** with
 
@@ -198,18 +199,20 @@ So a pass does not answer in another worktree, or after `bin` was deleted: there
 **Connections.** A test that opens any connection, also to a database on the same machine, rules out reuse, and so does one that looks up a name.
 In projects that reuse passes, still-green asks the .NET runtime of the test processes to write its connections to a file (EventPipe, through `DOTNET_` variables that only these processes and what they start get).
 A test process always connects once to `dotnet test`. If that one is missing or the file is cut short, the run is not reused.
+So that the file gets its end, VSTest waits up to five seconds for a test process to finish, not a tenth of a second (`VSTEST_TESTHOST_SHUTDOWN_TIMEOUT`).
 The runtime does not see connections that native code makes.
 A run that loads ODBC, OLE DB, Confluent.Kafka, Oracle's unmanaged client or the native gRPC is therefore not reused; another native client stays open, and so does a datagram sent to an address without a name.
 Name such a project in `noReuse`.
 
 **Output.** VSTest prints where it wrote the report still-green reads (`Results File: …`).
-still-green takes that line out, so stdout passes through it. On a terminal the output is not touched and the line stays.
+still-green takes that line out, so stdout passes through it.
+On a terminal it touches nothing, and the line stays.
 
 These stay open: a retry that the test framework does not report, and a source edited while another build was reading it.
 
 ### Reuse per test file
 
-**Reuse per test file** needs to know which files a test used.
+Reuse per test file needs to know which files a test used.
 still-green does not know that yet, so it compares the whole checkout.
 Other tools answer it for one runner each, in one of two ways: they record what a test executed, or they follow the imports in the code.
 The second way misses what no import shows, such as a data file or a module chosen at run time.

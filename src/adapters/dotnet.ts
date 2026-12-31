@@ -94,7 +94,7 @@ export const dotnetTest: Adapter = (command) => {
         ? []
         : [...(split ? [] : ["--"]), ...traceSettings(scratchFile)],
       read: (printed, since, traced) =>
-        readResults({ places: own ? [printed] : places, mark, trx, since, printed, traced }),
+        readResults({ cwd: command.cwd, places: own ? [printed] : places, mark, trx, since, printed, traced }),
     },
   };
 };

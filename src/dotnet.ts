@@ -135,8 +135,8 @@ export function readBuild(command: Command, checkout: Checkout, builds: string[]
     }
     for (const place of places) {
       const stat = lstatSync(join(root, place), { throwIfNoEntry: false });
-      if (!stat || stat.ctimeMs - stat.mtimeMs < 1000) continue;
-      if (built.some((made) => stat.mtimeMs <= made.stat.mtimeMs && stat.ctimeMs > made.stat.ctimeMs)) return place;
+      if (stat && built.some((made) => stat.mtimeMs <= made.stat.mtimeMs && stat.ctimeMs > made.stat.ctimeMs))
+        return place;
     }
     return null;
   };
