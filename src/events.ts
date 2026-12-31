@@ -38,7 +38,12 @@ export function eventWriter(path = process.env[eventsVariable]): (event: Event) 
 }
 
 export interface FileReport {
+  /** A test file. For .NET a test class, as if it were a file beside its project's. */
   file: string;
+  /** The file that stands for it in git, when it is none itself. */
+  source?: string;
+  /** The built file it ran from. */
+  binary?: string;
   project?: string;
   matched?: boolean;
   ok: boolean;

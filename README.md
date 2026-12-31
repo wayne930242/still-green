@@ -30,7 +30,7 @@ If the record cannot be written, still-green says so on stderr, and the answer s
 
 There is one exception.
 When `node --test` ends 0 but no file or test name matches the pattern you typed, still-green ends 126.
-The same applies to `vitest run -t <pattern>` when Vitest finds files but no test name matches.
+The same applies to `vitest run -t <pattern>` when Vitest finds files but no test name matches, and to `dotnet test --filter <expression>` when no test of any project matches.
 `--allow-empty` keeps the 0.
 A run in which every test is skipped, a file of plain assertions and an empty shard keep their 0, and one line on stderr says that no test ran.
 
@@ -76,7 +76,7 @@ Another worktree on the same machine has the same inputs when all of these are e
 In doubt the command runs. That is so when
 
 - something failed on the same inputs before, in this command or another one, even if it passed since;
-- the last run of this command on the same inputs was stopped, or proved too little to be reused. For `vitest run` that holds while the run lasts and after SIGKILL to still-green, too;
+- the last run of this command on the same inputs was stopped, or proved too little to be reused. For `vitest run` and `dotnet test` that holds while the run lasts and after SIGKILL to still-green, too;
 - a file that git ignores is not declared, a link leaves the checkout, or git cannot vouch for the files (a submodule that is not clean, a nested repository, a filter, converted line ends, `core.filemode=false`);
 - a test file is large, ran no test, or reached another machine over TCP or UDP;
 - a file was written during the run and is no output, even if its content is the same as before, or one came and went in a folder where no output is made;
@@ -87,6 +87,7 @@ In doubt the command runs. That is so when
 
 In projects that reuse passes, [`preload/connect.cjs`](preload/connect.cjs) watches connections in Node test processes and in Vitest forks and threads.
 It does not block connections.
+For `dotnet test` the .NET runtime itself notes them ([.NET](#net)).
 
 still-green cannot see everything a test depends on. These stay open:
 
@@ -100,7 +101,7 @@ still-green cannot see everything a test depends on. These stay open:
 - an edit that keeps a file's size and puts its old time back within the same second, which git does not notice;
 - state an earlier test left behind, empty folders, and services on the same machine;
 - connections made by a program that a test starts, and names a test only looks up in DNS;
-- a failure that a stopped run had not reported yet, and any failure of a `vitest run` whose still-green was ended by SIGKILL: passes of other commands on the same inputs still hold;
+- a failure that a stopped run had not reported yet, and any failure of a `vitest run` or `dotnet test` whose still-green was ended by SIGKILL: passes of other commands on the same inputs still hold;
 - a `node --test` run whose still-green was ended by SIGKILL: it leaves no mark, so every older pass still holds;
 - the time a file was written, for a test that compares such times;
 - a failure seen only on another machine. Records are meant for one machine: do not share their folder between two.
@@ -134,7 +135,7 @@ Records are kept for 30 days and up to 200 MB per project.
 | `red` | The command ended with another code or crashed, or a file failed. |
 | `empty` | The command ended 0, but no test ran. |
 | `partial` | The command ended 0 without a whole report. |
-| `stopped` | A signal stopped the run, or a `vitest run` has not ended. |
+| `stopped` | A signal stopped the run, or a `vitest run` or `dotnet test` has not ended. |
 
 [`src/record.ts`](src/record.ts) describes every field.
 A record never holds output, error messages, environment values, or the value of an option still-green does not know.
@@ -152,6 +153,7 @@ Any command can stand behind still-green. How much it does depends on the runner
 |---|---|---|---|---|
 | `node --test`, Node 22 or newer | Result, time and number of tests per file, and the failed tests | Yes | Yes | No |
 | `vitest run`, Vitest 3.2 through 4 | Project, result, time and test counts per file, and the failed tests | Yes | No | No |
+| `dotnet test`, SDK 8 with VSTest | Project, result, time and test counts per test class, and the failed tests | Yes | No | No |
 | Any other command | Exit code and time | No | No | No |
 
 When `node --test` runs with `--permission` or a Node config file, still-green records only its exit code and time.
@@ -168,6 +170,43 @@ Vitest caches in `node_modules/.vite` and ignored `.vitest` directories do not c
 Declare generated files that git ignores in `still-green.json`.
 Put files the tests or their tools read in `inputs`, including a generated config that another config extends.
 Use `outputs` only for files they never read, such as a report or a write-only `cacheDir`.
+
+### .NET
+
+`dotnet test [<project or solution>] [--filter …]` works with xunit, NUnit, MSTest and every other framework that has a VSTest adapter.
+A record names a test class like a file in its project's folder, such as `tests/App.Tests/App.OrderTests`, so `noReuse` can name the project's folder.
+
+These give only the exit code and time: another SDK than 8, Microsoft.Testing.Platform, `dotnet vstest`, `dotnet run`, a built `.dll` or `.exe`, a folder with several projects or solutions, runsettings with loggers or data collectors, `--collect` and `--blame` without `--logger trx`, and options still-green cannot read.
+
+**What counts beside the usual inputs:** the SDK that `global.json` selects, the installed runtimes, `NuGet.config` and `.editorconfig` above the checkout, NuGet's settings of the user and the machine, and the user secrets of the projects.
+
+**`bin` and `obj`** need no line in `still-green.json`.
+A pass holds as long as both, and the NuGet packages the projects use, are as the run left them.
+A build of another configuration beside them does no harm.
+So a pass does not answer in another worktree, or after `bin` was deleted: there the tests run once.
+
+**Reuse needs a run** with
+
+- `--no-build` or `--no-restore`, which test what an earlier build left;
+- an MSBuild property other than `Configuration`, since a build that is up to date does not see it;
+- a source that came with an older time than the build, such as a file moved into place. MSBuild passes over it; `touch` it;
+- a floating package version, or a project file that names a path outside the checkout;
+- `Directory.Build.props`, `Directory.Build.targets` or `Directory.Packages.props` above the checkout;
+- a logger other than `console`, `--results-directory`, `--output`, `--diag`, or coverage in a project file.
+
+**Connections.** A test that opens any connection, also to a database on the same machine, rules out reuse, and so does one that looks up a name.
+In projects that reuse passes, still-green asks the .NET runtime of the test processes to write its connections to a file (EventPipe, through `DOTNET_` variables that only these processes and what they start get).
+A test process always connects once to `dotnet test`. If that one is missing or the file is cut short, the run is not reused.
+The runtime does not see connections that native code makes.
+A run that loads ODBC, OLE DB, Confluent.Kafka, Oracle's unmanaged client or the native gRPC is therefore not reused; another native client stays open, and so does a datagram sent to an address without a name.
+Name such a project in `noReuse`.
+
+**Output.** VSTest prints where it wrote the report still-green reads (`Results File: …`).
+still-green takes that line out, so stdout passes through it. On a terminal the output is not touched and the line stays.
+
+These stay open: a retry that the test framework does not report, and a source edited while another build was reading it.
+
+### Reuse per test file
 
 **Reuse per test file** needs to know which files a test used.
 still-green does not know that yet, so it compares the whole checkout.

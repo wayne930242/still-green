@@ -2,6 +2,7 @@ import { createHash, type Hash } from "node:crypto";
 import { globSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { Project } from "./config.ts";
+import { projectFolder } from "./dotnet.ts";
 import { type Checkout, leaves, within } from "./tree.ts";
 
 /** What tests may read although git ignores it. */
@@ -12,6 +13,10 @@ export interface Ignored {
   secrets: string;
   /** The `node_modules` folders. */
   modules: string[];
+  /** What is or lies in the `bin` and `obj` of a .NET project, when a build of them is wanted. */
+  builds: string[];
+  /** Declared outputs that lie in those. */
+  spare: string[];
   has: (file: string) => boolean;
   /** A file of git's, an input or a `.env` file that was written at that time or later, or null. */
   touched: (since: number) => string | null;
@@ -31,11 +36,12 @@ export const matching = (root: string, entries: string[] = []) =>
     return { entry, paths: globSync(entry, { cwd: root, exclude }).map((path) => resolve(root, path)) };
   });
 
-export function readIgnored(checkout: Checkout, { root: named, config }: Project): Ignored {
+export function readIgnored(checkout: Checkout, { root: named, config }: Project, dotnet = false): Ignored {
   // A folder may have two names, as RUNNER~1 on Windows. Here all paths begin with git's.
   const root = realpathSync.native(named);
   const faults: string[] = [];
   const modules: string[] = [];
+  const builds: string[] = [];
   const secrets = createHash("sha256");
   const declared = matching(root, config?.inputs);
   for (const { entry, paths } of declared) if (paths.length === 0) faults.push(`input ${entry} matches nothing`);
@@ -67,13 +73,15 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
   const visit = (path: string): void => {
     const name = basename(path);
     if (name === "node_modules") modules.push(path);
+    // Even when they are declared: a pass has to hold for the binaries that are there.
+    else if (dotnet && projectFolder(path) !== null) builds.push(path);
     else if (name.startsWith(".env")) add(secrets, path);
     else if (harmless.test(name) || covers(outputs, path) || covers(inputs, path)) return;
     else if (lstatSync(path).isDirectory() && [...inputs, ...outputs, ...places].some((entry) => within(path, entry)))
       for (const child of readdirSync(path).sort()) visit(join(path, child));
     else faults.push(`${show(path)} is ignored by git and not declared`);
   };
-  for (const path of checkout.ignored) visit(join(checkout.root, path));
+  for (const path of checkout.ignored) visit(resolve(checkout.root, path));
 
   const content = createHash("sha256");
   for (const path of inputs) {
@@ -115,6 +123,11 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
       if (born !== undefined && born < since) folder = step;
       return (path: string) => path === folder || (literal !== entry && within(place, path));
     });
+    for (const path of builds) {
+      // The project's folder is written when the run makes the first `bin` or `obj` in it.
+      const born = lstatSync(path, { throwIfNoEntry: false })?.birthtimeMs;
+      if (born !== undefined && born >= since) made.push((folder) => folder === dirname(path));
+    }
     const changed = [...folders].find((path) => {
       const stat = lstatSync(path, { throwIfNoEntry: false });
       return stat && stat.ctimeMs >= since && !covers(outputs, path) && !made.some((output) => output(path));
@@ -125,5 +138,7 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
     const place = resolve(root, path);
     return [...checkout.files.keys()].some((file) => within(place, join(checkout.root, file))) || covers(inputs, place);
   };
-  return { inputs: content.digest("hex"), secrets: secrets.digest("hex"), modules, has, touched, holds, faults };
+  const spare = outputs.filter((output) => builds.some((build) => build !== output && within(build, output)));
+  const digests = { inputs: content.digest("hex"), secrets: secrets.digest("hex") };
+  return { ...digests, modules, builds, spare, has, touched, holds, faults };
 }

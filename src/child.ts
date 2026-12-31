@@ -1,6 +1,7 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { fstatSync, readFileSync, writeSync } from "node:fs";
 import { constants } from "node:os";
+import { isatty } from "node:tty";
 import { forWindows } from "./windows.ts";
 
 /** A command as the caller typed it, with the folder and environment it runs in. */
@@ -30,10 +31,21 @@ const stopping: (string | null)[] = ["SIGINT", "SIGTERM", "SIGHUP", "SIGKILL"];
 /**
  * Runs the command on our own stdin, stdout and stderr and waits for it. Never rejects.
  * `process.stdout` and `process.stderr` stay untouched here: opening them can switch a pipe the child shares to non-blocking.
+ * With `hides`, the lines of stdout it names are left out, unless stdout is a terminal, which nothing can stand in for.
+ * For a runner that says where it wrote a report nobody but us asked for.
  */
-export function runChild(command: Command, onStart: () => void = () => {}): Promise<Ended> {
+export function runChild(
+  command: Command,
+  onStart: () => void = () => {},
+  hides?: (line: Buffer) => boolean,
+): Promise<Ended> {
   return new Promise((resolve) => {
-    const [program = "", ...args] = command.argv;
+    const filter = hides && !isatty(1) ? lines(hides) : null;
+    // After `2>&1` both streams go into one pipe, or their lines would change places. macOS takes these variables away
+    // from what its own shell starts.
+    const guarded = Object.keys(command.env).some((name) => name.startsWith("DYLD_"));
+    const joined = filter !== null && !windows && !guarded && sameFile(1, 2);
+    const [program = "", ...args] = joined ? ["/bin/sh", "-c", 'exec "$0" "$@" 2>&1', ...command.argv] : command.argv;
     const how = windows ? forWindows(program, args, command) : { program, args };
     let stopped = false;
     // The shell's own codes: 127 for a command that is not there, 126 for one that cannot run.
@@ -59,7 +71,7 @@ export function runChild(command: Command, onStart: () => void = () => {}): Prom
       child = spawn(how.program, how.args, {
         cwd: command.cwd,
         env: command.env,
-        stdio: "inherit",
+        stdio: ["inherit", filter ? "pipe" : "inherit", "inherit"],
         ...(how.verbatim ? { windowsVerbatimArguments: true } : {}),
       });
     } catch (error) {
@@ -69,16 +81,83 @@ export function runChild(command: Command, onStart: () => void = () => {}): Prom
     }
 
     child.once("spawn", onStart);
+    let ended: Ended | null = null;
+    let last: NodeJS.Timeout | undefined;
+    const finish = () => {
+      if (ended === null) return;
+      clearTimeout(last);
+      child.stdout?.destroy();
+      filter?.end();
+      resolve(ended);
+    };
+    // What the command leaves running may keep the pipe open for ever, so its end is not waited for once nothing comes.
+    const soon = () => {
+      clearTimeout(last);
+      last = setTimeout(finish, 500);
+    };
+    child.stdout?.on("data", (bytes: Buffer) => {
+      filter?.add(bytes);
+      if (ended !== null) soon();
+    });
     child.once("exit", (code, signal) => {
       release();
-      resolve({ code, signal, stopped: stopped || stopping.includes(signal), notStarted: null });
+      ended = { code, signal, stopped: stopped || stopping.includes(signal), notStarted: null };
+      if (filter === null || child.stdout?.readableEnded) finish();
+      else soon();
     });
+    child.stdout?.once("end", finish);
     child.on("error", (error) => {
       if (child.pid !== undefined) return;
       release();
       failed(error);
     });
   });
+}
+
+/** Hands bytes on to stdout line by line, but for the lines it hides. */
+function lines(hides: (line: Buffer) => boolean) {
+  let rest = Buffer.alloc(0);
+  let open = true;
+  const write = (bytes: Buffer) => {
+    for (let at = 0; open && at < bytes.length; ) {
+      try {
+        at += writeSync(1, bytes, at);
+      } catch (error) {
+        // Somebody else made the pipe non-blocking, and its reader is slow.
+        if ((error as NodeJS.ErrnoException).code === "EAGAIN")
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+        // Nobody reads any more. The command runs on, as it would by itself.
+        else open = false;
+      }
+    }
+  };
+  return {
+    add(bytes: Buffer) {
+      rest = Buffer.concat([rest, bytes]);
+      const whole = rest.lastIndexOf(10) + 1;
+      const kept: Buffer[] = [];
+      for (let from = 0; from < whole; ) {
+        const to = rest.indexOf(10, from) + 1;
+        const line = rest.subarray(from, to);
+        if (!hides(line)) kept.push(line);
+        from = to;
+      }
+      rest = rest.subarray(whole);
+      if (kept.length > 0) write(Buffer.concat(kept));
+    },
+    end() {
+      if (!hides(rest)) write(rest);
+    },
+  };
+}
+
+function sameFile(one: number, other: number): boolean {
+  try {
+    const [a, b] = [fstatSync(one), fstatSync(other)];
+    return a.dev === b.dev && a.ino === b.ino && a.rdev === b.rdev;
+  } catch {
+    return false;
+  }
 }
 
 /**

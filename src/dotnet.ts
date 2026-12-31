@@ -1,0 +1,249 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, type Stats } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { Command } from "./child.ts";
+import { type Checkout, within } from "./tree.ts";
+
+/** What decides how .NET tests end beside the files of the checkout. */
+export interface Build {
+  /** The SDK, the runtimes, and files of the user and the machine that a build or a test reads. For the key only. */
+  outside: string;
+  /**
+   * What lies in `bin` and `obj`, by folder, and the packages the projects were built with. The run makes these itself,
+   * so they are no input: a pass holds as long as they are as it left them.
+   */
+  state: Record<string, string>;
+  /** Whether a file is among them. */
+  holds: (file: string) => boolean;
+  /** A file of the checkout that MSBuild takes for older than what it built, though it is younger, or null. */
+  passedOver: () => string | null;
+  faults: string[];
+}
+
+/** Variables that make a build or a run give more than an answer, or load what still-green does not know. */
+const asking =
+  /^(VSTest(?!_)\w+|CollectCoverage|(DOTNET|COMPlus)_(\w*EventPipe\w*|STARTUP_HOOKS)|COR(ECLR)?_(ENABLE_PROFILING|PROFILER\w*))$/i;
+
+const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** The folder and the project file whose `bin` or `obj` a path is or lies in, or null. */
+export function projectFolder(path: string): { folder: string; project: string } | null {
+  for (let at = path; dirname(at) !== at; at = dirname(at)) {
+    if (!/^(bin|obj)$/.test(basename(at))) continue;
+    const folder = dirname(at);
+    const project = names(folder).find((name) => /\.\w+proj$/i.test(name));
+    if (project !== undefined) return { folder, project: join(folder, project) };
+  }
+  return null;
+}
+
+/** `builds` are the ignored paths that are or lie in a project's `bin` or `obj`; `spare` those the config calls outputs. */
+export function readBuild(command: Command, checkout: Checkout, builds: string[], spare: string[]): Build {
+  const { root } = checkout;
+  const show = (path: string) => relative(root, path).split(sep).join("/") || ".";
+  const faults: string[] = [];
+  const state: Record<string, string> = {};
+  const built: { path: string; stat: Stats }[] = [];
+
+  /** Every file below a path, by size and times: a changed one has another time of change, whoever changed it. */
+  const list = (path: string): string[] => {
+    if (spare.some((output) => within(output, path))) return [];
+    const stat = lstatSync(path);
+    if (stat.isDirectory()) return names(path).flatMap((name) => list(join(path, name)));
+    built.push({ path, stat });
+    const target = stat.isSymbolicLink() ? readlinkSync(path) : null;
+    return [JSON.stringify([show(path), stat.size, stat.mtimeMs, stat.ctimeMs, target])];
+  };
+  // A folder counts from where files lie in it, so the build of another configuration beside it is another folder.
+  const visit = (path: string): void => {
+    if (!lstatSync(path).isDirectory()) {
+      state[show(path)] = digest(list(path).join("\n")).slice(0, 12);
+      return;
+    }
+    const folders: string[] = [];
+    const files: string[] = [];
+    for (const name of names(path)) (isFolder(join(path, name)) ? folders : files).push(join(path, name));
+    const whole = files.length > 0 && basename(path) !== "obj";
+    if (files.length > 0)
+      state[show(path)] = digest((whole ? list(path) : files.flatMap(list)).join("\n")).slice(0, 12);
+    if (!whole) folders.forEach(visit);
+  };
+  builds.forEach(visit);
+
+  const packages = new Set<string>();
+  const settings = new Set<string>();
+  for (const { path } of built) {
+    if (basename(path) !== "project.assets.json") continue;
+    const about = readAssets(path);
+    if (about === null) faults.push(`${show(path)} cannot be read`);
+    else {
+      for (const each of about.packages) packages.add(each);
+      for (const each of about.settings) settings.add(each);
+      for (const name of about.floating) faults.push(`the version of the package ${name} floats`);
+      for (const project of about.projects)
+        if (!within(root, project)) faults.push(`the project ${project} lies outside the checkout`);
+    }
+  }
+  // NuGet writes the hash of a package beside it, so a package of the same version with other content is another one.
+  const contents = [...packages].sort().map((path) => [path, contentOf(join(path, ".nupkg.metadata"))]);
+  if (contents.length > 0) state.packages = digest(JSON.stringify(contents)).slice(0, 12);
+
+  const files = [...checkout.files.keys()].filter((file) => /\.(\w+proj|props|targets|slnx?|rsp)$/i.test(file));
+  const secrets: string[] = [];
+  const homes = files.filter((file) => /proj$/i.test(file)).map((file) => dirname(join(root, file)));
+  for (const file of files) {
+    const text = contentOf(join(root, file)) ?? "";
+    const away = leading(text, dirname(join(root, file)), /proj$|\.slnx?$/i.test(file) ? [] : homes, root);
+    if (away !== null) faults.push(`${file} names ${away}, outside the checkout`);
+    if (/<(VSTest(Collect|Logger|Blame\w*|Diag|NoBuild)|CollectCoverage)\b[^>]*>\s*(?!false)[^<\s]/i.test(text))
+      faults.push(`${file} asks for more than an answer`);
+    for (const [, id = ""] of text.matchAll(/<UserSecretsId>([^<]+)</gi)) secrets.push(id.trim());
+  }
+  for (const name of Object.keys(command.env))
+    if (asking.test(name)) faults.push(`the variable ${name} asks for a run`);
+  for (let folder = dirname(root); ; folder = dirname(folder)) {
+    for (const name of names(folder)) {
+      if (/^Directory\.(Build\.(props|targets|rsp)|Packages\.props|Solution\.(props|targets))$/i.test(name))
+        faults.push(`${join(folder, name)} lies outside the checkout`);
+      else if (/^(global\.json|nuget\.config|\.editorconfig|\.globalconfig)$/i.test(name))
+        settings.add(join(folder, name));
+    }
+    if (dirname(folder) === folder) break;
+  }
+  for (const file of [...ofUser(command.env), ...secrets.flatMap((id) => secretsOf(id, command.env))])
+    settings.add(file);
+
+  const [program = "dotnet"] = command.argv;
+  const { cwd, env } = command;
+  const versions = ["--version", "--list-runtimes"].map((word) => {
+    const asked = spawnSync(program, [word], { cwd, env, encoding: "utf8", timeout: 20_000 });
+    if (asked.status !== 0) throw new Error(`${program} ${word} ended ${asked.status ?? asked.error?.message}`);
+    return asked.stdout;
+  });
+  const outside = digest(JSON.stringify([versions, [...settings].sort().map((file) => [file, contentOf(file)])]));
+
+  const holds = (file: string) => builds.some((path) => within(path, file));
+  const passedOver = () => {
+    // MSBuild builds again what has an older time than its source. A file moved into place, or one whose time was put
+    // back, keeps an old time, and so the build may be of the file before it.
+    const places = new Set<string>();
+    for (const file of checkout.files.keys()) {
+      for (let at = file; at !== "." && !places.has(at); at = posixDirname(at)) places.add(at);
+    }
+    for (const place of places) {
+      const stat = lstatSync(join(root, place), { throwIfNoEntry: false });
+      if (!stat || stat.ctimeMs - stat.mtimeMs < 1000) continue;
+      if (built.some((made) => stat.mtimeMs <= made.stat.mtimeMs && stat.ctimeMs > made.stat.ctimeMs)) return place;
+    }
+    return null;
+  };
+  return { outside, state, holds, passedOver, faults };
+}
+
+/** What differs between the build a pass left and the one there is now, or null. What came to it elsewhere says nothing. */
+export function rebuilt(before: Record<string, string> | undefined, now: Record<string, string>): string | null {
+  if (before === undefined) return "its build is not known";
+  const changed = Object.keys(before).find((folder) => before[folder] !== now[folder]);
+  if (changed === undefined) return null;
+  return changed === "packages" ? "the NuGet packages changed" : `${changed} changed`;
+}
+
+const posixDirname = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".");
+
+const isFolder = (path: string) => lstatSync(path).isDirectory();
+
+function names(folder: string): string[] {
+  try {
+    return readdirSync(folder).sort();
+  } catch {
+    return [];
+  }
+}
+
+function contentOf(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+interface Assets {
+  libraries?: Record<string, { type?: string; path?: string }>;
+  packageFolders?: Record<string, unknown>;
+  project?: {
+    restore?: {
+      configFilePaths?: string[];
+      frameworks?: Record<string, { projectReferences?: Record<string, unknown> }>;
+    };
+    frameworks?: Record<string, { dependencies?: Record<string, { version?: string }> }>;
+  };
+}
+
+/** What a restore found: NuGet's own account of it. */
+function readAssets(file: string) {
+  try {
+    const { libraries = {}, packageFolders = {}, project = {} } = JSON.parse(readFileSync(file, "utf8")) as Assets;
+    const folders = Object.keys(packageFolders);
+    const paths = Object.values(libraries).flatMap(({ type, path }) => (type === "package" && path ? [path] : []));
+    const wanted = Object.values(project.frameworks ?? {}).flatMap(({ dependencies }) =>
+      Object.entries(dependencies ?? {}),
+    );
+    return {
+      packages: paths.map((path) => join(folders.find((folder) => existsSync(join(folder, path))) ?? "", path)),
+      settings: project.restore?.configFilePaths ?? [],
+      floating: wanted.filter(([, { version }]) => version?.includes("*")).map(([name]) => name),
+      projects: Object.values(project.restore?.frameworks ?? {}).flatMap(({ projectReferences }) =>
+        Object.keys(projectReferences ?? {}),
+      ),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The first path in a file of MSBuild's that leads out of the checkout, or null. `homes` are the folders of the projects
+ * that may read the file: most paths in it begin there and not beside it.
+ */
+function leading(text: string, folder: string, homes: string[], root: string): string | null {
+  for (const [, quoted, plain] of text.matchAll(/"([^"\n]+)"|>([^<>\n]+)</g)) {
+    for (const part of (quoted ?? plain ?? "").split(";")) {
+      const path = part.trim().replaceAll("\\", "/");
+      if (/\$\((HOME|USERPROFILE|APPDATA|LOCALAPPDATA)\)/i.test(path)) return part.trim();
+      const here = path.replace(/^\$\((MSBuildThisFileDirectory|MSBuildProjectDirectory|ProjectDir)\)\/?/i, "./");
+      const fixed = here.replace(/[^/]*([*?]|\$\(|@\().*$/s, "");
+      if (!/(^|\/)\.\.(\/|$)/.test(fixed) && !isAbsolute(fixed)) continue;
+      const bases = here === path && homes.length > 0 ? homes : [folder];
+      for (const base of bases) {
+        const target = resolve(base, fixed);
+        if (!within(root, target) && existsSync(target)) return part.trim();
+      }
+    }
+  }
+  return null;
+}
+
+/** NuGet's settings of the user and the machine. */
+function ofUser(env: NodeJS.ProcessEnv): string[] {
+  const windows = process.platform === "win32";
+  const folders = windows
+    ? [join(env.APPDATA ?? "", "NuGet"), join(env["ProgramFiles(x86)"] ?? "", "NuGet", "Config")]
+    : [
+        ...[join(homedir(), ".nuget", "NuGet"), join(homedir(), ".config", "NuGet")],
+        ...["/etc/opt/NuGet/Config", "/Library/Application Support/NuGet/Config"],
+      ];
+  return folders
+    .flatMap((folder) => [folder, join(folder, "config")])
+    .flatMap((folder) => names(folder).map((name) => join(folder, name)))
+    .filter((file) => /\.config$/i.test(file) && !isFolder(file));
+}
+
+/** What `dotnet user-secrets` keeps for a project. */
+const secretsOf = (id: string, env: NodeJS.ProcessEnv) => [
+  process.platform === "win32"
+    ? join(env.APPDATA ?? "", "Microsoft", "UserSecrets", id, "secrets.json")
+    : join(homedir(), ".microsoft", "usersecrets", id, "secrets.json"),
+];

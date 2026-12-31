@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,9 +56,12 @@ export async function run(command: Command, options: Options, adapters: Adapter[
     const tool = `still-green ${version()}`;
     return { ...job, tool, cwd: command.cwd, tier: tier?.tier ?? null, fresh };
   };
-  const unfinished = plan.vitestEntry && question?.key ? markUnfinished(folder, known, question, load) : null;
+  const unfinished =
+    (plan.vitestEntry || plan.dotnet) && question?.key ? markUnfinished(folder, known, question, load) : null;
   const began = performance.now();
-  const words = plan.argv.map((word) => word.replace(scratchFile, () => join(scratch, "printed")));
+  const printed = join(scratch, "printed");
+  const place = (word: string) => word.replace(scratchFile, () => printed);
+  const words = plan.argv.map(place);
   const watch = question?.key ? fileURLToPath(new URL("../preload/connect.cjs", import.meta.url)) : null;
   if (plan.vitestEntry) {
     const ext = import.meta.url.endsWith(".ts") ? "ts" : "js";
@@ -66,18 +69,23 @@ export async function run(command: Command, options: Options, adapters: Adapter[
     env.NODE_OPTIONS = [env.NODE_OPTIONS, `--import=${hook}`].filter(Boolean).join(" ");
     env.STILL_GREEN_VITEST = plan.vitestEntry;
     env.STILL_GREEN_WATCH = watch ?? "";
+  } else if (plan.dotnet) {
+    attempt("the tests leave no report", () => mkdirSync(printed));
+    if (watch) words.push(...plan.dotnet.trace.map(place));
   } else if (watch) words.splice(1, 0, `--require=${watch}`);
   const argv = narrow(words);
-  const ended = await runChild({ ...command, argv, env }, () => {
+  const tidy = () => {
     try {
       prune(folder);
     } catch {
       // A store in trouble is named when the record cannot be written.
     }
-  });
+  };
+  const ended = await runChild({ ...command, argv, env }, tidy, plan.dotnet?.hides);
   const ms = performance.now() - began;
 
-  const report = plan.reports ? readReport(events) : null;
+  const read = plan.dotnet?.read;
+  const report = read ? read(printed, job.at.getTime(), watch !== null) : plan.reports ? readReport(events) : null;
   clear();
   if (ended.notStarted !== null) {
     if (unfinished !== null) attempt(`${unfinished} stays`, () => rmSync(unfinished, { force: true }));

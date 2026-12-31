@@ -17,7 +17,7 @@ import { tierOf } from "./tiers.ts";
  */
 export type Verdict = "green" | "red" | "empty" | "partial" | "stopped";
 
-/** Path from the project's root, result, milliseconds, tests, tests skipped or todo. */
+/** Path from the project's root, result, milliseconds, tests, tests skipped or todo. A .NET class has its project's folder. */
 export type FileRow = [
   path: string,
   result: "pass" | "fail",
@@ -62,6 +62,8 @@ export interface RunRecord {
   parts: { runtime: string | null; os: string } & Partial<Omit<Parts, "runtime" | "os">>;
   /** `load` is the machine's one-minute average at the start and at the end, not divided by `cores`. */
   machine: { name: string; cores: number; load: [number, number] | null; workers: number | null };
+  /** What a .NET build looked like after the run, by folder, and the packages in it. */
+  build?: Record<string, string>;
   /** null when only the exit code is known. `failed` counts tests, and files that failed by themselves. */
   counts: { files: number; tests: number; failed: number; skipped: number } | null;
   files: FileRow[];
@@ -92,6 +94,7 @@ export interface Run {
   why: string | null;
   fresh: string | null;
   parts: Parts | null;
+  build?: Record<string, string>;
 }
 
 export function verdictOf({ code, stopped }: Ended, report: Report | null): Verdict {
@@ -147,6 +150,7 @@ export function buildRecord(run: Run): RunRecord {
     why: run.why,
     fresh: run.fresh,
     parts: { runtime: report?.runtime ?? null, os: `${platform()} ${arch()}`, ...run.parts },
+    ...(run.build ? { build: run.build } : {}),
     machine: {
       name: hostname().split(".", 1)[0] ?? "",
       cores: cpus().length,

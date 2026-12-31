@@ -6,6 +6,7 @@ import type { Plan } from "./adapter.ts";
 import { split } from "./adapters/node.ts";
 import type { Command } from "./child.ts";
 import { milliseconds, type Project } from "./config.ts";
+import { rebuilt } from "./dotnet.ts";
 import type { Report } from "./events.ts";
 import { digest, type Inputs, inputsOf, type Parts } from "./key.ts";
 import { pathIn, type Run, type RunRecord, type Verdict, whatOf } from "./record.ts";
@@ -44,7 +45,7 @@ function ask({ command, tier, plan, project }: Subject): Question | null {
   const unknown = (fault: string): Question => ({ inputs: null, key: null, faults: [fault], hold });
   if (!plan.reports) return unknown("still-green sees only its exit code");
   try {
-    const inputs = inputsOf(command, project);
+    const inputs = inputsOf(command, project, plan.dotnet !== undefined);
     // The words themselves: a record hides some, and tells two hidden ones apart by 16 bits only.
     const [args = [], select = []] = [plan.args, plan.select].map((list) => list.map((word) => word.raw));
     // The files a tier chose, too: they were listed before the inputs were read.
@@ -153,6 +154,8 @@ function answer({ inputs, key, faults, hold }: Question, folder: string, what: s
   // Only the newest run speaks: when it proved too little, an older pass is in doubt too.
   const pass = same.sort((a, b) => Date.parse(a.at) - Date.parse(b.at)).at(-1);
   if (pass?.reusable === true && pass.verdict === "green" && pass.exit === 0 && pass.counts) {
+    const moved = inputs.build && rebuilt(pass.build, inputs.build.state);
+    if (moved) return run(`since the last run on the same inputs ${moved}`);
     const age = now - Date.parse(pass.at);
     if (age < 0) return run("the last pass comes from the future");
     if (!(age <= hold)) return run(`the last pass is ${span(age)} old`);
@@ -184,7 +187,7 @@ export function settle(
   { command, project, folder, plan }: Subject,
   question: Question,
   run: { id: string; at: Date; verdict: Verdict; report: Report | null },
-): Pick<Run, "key" | "reusable" | "why" | "parts"> {
+): Pick<Run, "key" | "reusable" | "why" | "parts" | "build"> {
   const { inputs, key } = question;
   const { report } = run;
   // Vitest rejects a file filter with no matches. A partial report or startup failure proves no such thing.
@@ -193,7 +196,7 @@ export function settle(
   const red = (run.verdict === "red" && !noFiles) || report?.failed.length || report?.files.some((file) => !file.ok);
   let after: Inputs | null = null;
   try {
-    if (inputs !== null || red) after = inputsOf(command, project);
+    if (inputs !== null || red) after = inputsOf(command, project, plan.dotnet !== undefined);
   } catch {}
   const hashes = [inputs?.hash, after?.hash].filter((hash) => hash !== undefined);
   if (red && hashes.length === 0) say("the red run cannot be marked, since its inputs cannot be told");
@@ -207,7 +210,8 @@ export function settle(
   }
   const why = refusal(question, after, { ...run, project });
   if (why !== null && run.verdict === "green" && question.faults.length === 0) say(`this pass is not reused: ${why}`);
-  return { key, reusable: why === null, why, parts: inputs?.parts ?? null };
+  const build = why === null && after?.build ? { build: after.build.state } : {};
+  return { key, reusable: why === null, why, parts: inputs?.parts ?? null, ...build };
 }
 
 /** Why a run that just ended proves too little to be reused, or null. `after` are the inputs read again. */
@@ -230,16 +234,22 @@ function refusal(
   // A file that ends itself midway passes like this.
   const silent = report.files.find((file) => file.tests === 0);
   if (silent) return `${show(silent.file)} ran no test`;
-  for (const { file } of report.files) {
+  for (const { file, source, binary } of report.files) {
     const real = existsSync(file) ? realpathSync.native(file) : file;
-    if (inputs?.noReuse.some((path) => within(path, file) || within(path, real))) return `${show(file)} is in noReuse`;
+    if (inputs?.noReuse.some((path) => [file, real, source ?? file].some((one) => within(path, one))))
+      return `${show(file)} is in noReuse`;
     if (tierOf(pathIn(project, file), project.config) === "large") return `${show(file)} is in the large tier`;
-    if (!inputs?.has(file)) return `${show(file)} is neither in git nor an input`;
+    if (!inputs?.has(source ?? file)) return `${show(file)} is neither in git nor an input`;
+    if (binary !== undefined && !(existsSync(binary) && after?.build?.holds(realpathSync.native(binary))))
+      return `${show(binary)} does not lie in the bin of its project, or git does not ignore it`;
   }
   const [reached] = report.reached;
   if (reached !== undefined) return `${show(reached)} reached another machine`;
   if (inputs === null || after === null) return "the inputs could not be read again after the run";
   if (after.faults[0] !== undefined) return after.faults[0];
+  const passedOver = after.build?.passedOver() ?? null;
+  if (passedOver !== null)
+    return `${passedOver} came with a time older than the build, which may have passed over it: touch it`;
   if (after.hash !== inputs.hash) return `${differences(inputs.parts, after.parts)} during the run`;
   // An edit that was put back leaves the hash as it was, and yet a test may have read it.
   const touched = after.touched(at.getTime());

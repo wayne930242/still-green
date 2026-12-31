@@ -5,6 +5,7 @@ import { arch, platform, release } from "node:os";
 import { basename, relative, sep } from "node:path";
 import type { Command } from "./child.ts";
 import type { Project } from "./config.ts";
+import { type Build, readBuild } from "./dotnet.ts";
 import { environment } from "./env.ts";
 import { matching, readIgnored } from "./ignored.ts";
 import { readPackages } from "./packages.ts";
@@ -29,6 +30,8 @@ export interface Parts {
   packages: string;
   inputs: string;
   facts: string;
+  /** For .NET: its versions, and settings outside the checkout. */
+  dotnet?: string;
   zone: string;
   /** Four hexadecimal digits of each variable that counts. */
   env: Record<string, string>;
@@ -48,16 +51,19 @@ export interface Inputs {
   touched: (since: number) => string | null;
   /** Files, and folders of files, whose tests depend on more than these inputs, by the config. */
   noReuse: string[];
+  /** For .NET only. */
+  build: Build | null;
 }
 
 export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const short = (value: unknown) => digest(value).slice(0, 8);
 
 /** Throws when git, Node or a file cannot be asked. */
-export function inputsOf(command: Command, project: Project): Inputs {
+export function inputsOf(command: Command, project: Project, dotnet = false): Inputs {
   const { config } = project;
   const checkout = readCheckout(project.root, command.env);
-  const ignored = readIgnored(checkout, project);
+  const ignored = readIgnored(checkout, project, dotnet);
+  const build = dotnet ? readBuild(command, checkout, ignored.builds, ignored.spare) : null;
   const packages = readPackages(checkout.root, ignored.modules);
   const facts = (config?.facts ?? []).map((fact) => factOf(fact, project.root, command.env));
   const env = environment(command.env, config?.ignoreEnv);
@@ -74,6 +80,7 @@ export function inputsOf(command: Command, project: Project): Inputs {
     ...[tool, folder, checkout.tree, checkout.untracked, commit, config],
     ...[packages.digest, ignored.inputs, ignored.secrets, facts, env],
     ...[versions, cpu, timeZone, locale, machine],
+    ...(build ? [build.outside] : []),
   ]);
   const parts = {
     runtime: `node ${versions.node}`,
@@ -87,11 +94,12 @@ export function inputsOf(command: Command, project: Project): Inputs {
     packages: short(packages.digest),
     inputs: short(ignored.inputs),
     facts: short(facts),
+    ...(build ? { dotnet: short(build.outside) } : {}),
     zone: timeZone,
     env: Object.fromEntries(env.map(([name, value]) => [name, digest(value).slice(0, 4)])),
   };
   const faults = [
-    ...[...checkout.faults, ...ignored.faults, ...packages.faults],
+    ...[...checkout.faults, ...ignored.faults, ...packages.faults, ...(build?.faults ?? [])],
     ...facts.flatMap(({ fault }) => fault ?? []),
     ...listed.filter(({ paths }) => paths.length === 0).map(({ entry }) => `noReuse ${entry} matches nothing`),
     ...(config?.tiers?.large?.files ?? [])
@@ -104,7 +112,7 @@ export function inputsOf(command: Command, project: Project): Inputs {
   const real = (path: string) => (existsSync(path) ? realpathSync.native(path) : path);
   const noReuse = listed.flatMap(({ paths }) => paths.flatMap((path) => [path, real(path)]));
   const { has, touched } = ignored;
-  return { root: checkout.root, hash, parts, faults, has, touched, noReuse };
+  return { root: checkout.root, hash, parts, faults, has, touched, noReuse, build };
 }
 
 /** The Node that will run the tests, which may be another one than ours. */
