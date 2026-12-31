@@ -112,7 +112,12 @@ if (told("scenario") === "stop") {
     if (how === "cut") report = report.slice(0, -20);
     const path = join(results, prefix + "_net8.0_2026123119044" + i + ".trx");
     mkdirSync(results, { recursive: true });
-    if (told("attaches")) writeFileSync(join(results, "attached.txt"), "x");
+    if (told("attaches")) {
+      writeFileSync(join(results, "attached.txt"), "x");
+      const copies = join(results, /runDeploymentRoot="([^"]*)"/.exec(report)[1], "In", "host");
+      mkdirSync(copies, { recursive: true });
+      writeFileSync(join(copies, "attached.txt"), "x");
+    }
     writeFileSync(path, report);
     say(1, "Results File: " + path);
   });
@@ -674,7 +679,7 @@ test("dotnet test: reports and collectors the caller asked for", withFake, async
     assert.ok(existsSync(results), "a folder that was there before stays");
     rmSync(results, { recursive: true });
   });
-  await t.test("what tests of another framework attach stays where the command puts it", () => {
+  await t.test("what tests of another framework attach stays, and the copies beside our report go", () => {
     const nunit = project(`<ItemGroup><PackageReference Include="NUnit" Version="4.2.2" /></ItemGroup>`);
     const w = fake(t, { "T/T.csproj": nunit }, { outputs: ["**/TestResults"] });
     const results = join(w.cwd, "T", "TestResults");

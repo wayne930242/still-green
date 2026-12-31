@@ -77,13 +77,19 @@ export function readResults({ cwd, places, made, mark, trx, since, printed, trac
   for (const file of new Set(places.flatMap((place) => named(place, ".trx")))) {
     const own = basename(file).startsWith(mark);
     if (!own && !(trx && (statSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) >= since)) continue;
+    let text = "";
     try {
       reports++;
-      tests += readTrx(readFileSync(file, "utf8"), report, rows, here);
+      text = readFileSync(file, "utf8");
+      tests += readTrx(text, report, rows, here);
     } catch {
       partial();
     }
-    if (own) rmSync(file, { force: true });
+    if (!own) continue;
+    rmSync(file, { force: true });
+    // VSTest puts copies of what the tests attached into a folder beside the report, which the report names.
+    const copies = plain(/<Deployment\s[^>]*\brunDeploymentRoot="([^"]+)"/.exec(text)?.[1] ?? "");
+    if (/^[^\\/]*[^\\/.]$/.test(copies)) rmSync(join(dirname(file), copies), { recursive: true, force: true });
   }
   for (const place of made) {
     try {
