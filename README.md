@@ -228,8 +228,9 @@ These stay open:
 
 - a retry that the test framework does not report;
 - a source edited while another build was reading it;
-- a `bin` and `obj` copied from another checkout: MSBuild does not build a copied F# library again, so its old binaries may pass;
-- what a command of the build fetches without naming an address, such as `npm install`;
+- a `bin` and `obj` copied from another checkout: whether MSBuild builds a copied F# library again depends on the times of the copied files, so old binaries may pass;
+- what a command of the build fetches without an address that has `://`, such as `npm install` or `git@host:…`;
+- a path outside the checkout that a command of the build writes with braces (`/shared/{a,b}.dll`), behind a quote that is not closed, or with a space and its option in the same quotes (`"--from /my files/a.dll"`);
 - a test that starts a program from the `bin` of a project it does not refer to: this command does not build that project;
 - a test that deletes a file in `bin` which its next run needs.
 

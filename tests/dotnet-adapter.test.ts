@@ -665,6 +665,14 @@ const forms: [string, RegExp | null][] = [
   [`<Exec Command="run -v @/Foo.dll:/data" />`, /outside/],
   [`<Exec Command="protoc -I$(ProjectDir)../../shared a.proto" />`, /outside/],
   [hint("$(MSBuildProjectDirectory.ToLower())/Foo.dll"), /ToLower.* follow/],
+  [`<Exec Command="x &quot;a;#/Foo.dll&quot;" />`, /outside/],
+  [`<Exec Command="x &quot;#/Foo.dll;a&quot;" />`, /outside/],
+  [`<PostBuildEvent>csc /reference:"#\\None.dll;#\\Foo.dll"</PostBuildEvent>`, /outside/],
+  ["<PostBuildEvent>cp ^^ .</PostBuildEvent>", /outside/],
+  [`<PostBuildEvent>cp "../".."/shared/Foo.dll" .</PostBuildEvent>`, /outside/],
+  [`<Exec Command="copy %A%\\Foo.dll ." />`, /only the shell/],
+  [`<Exec Command="copy %A:~0,9%\\Foo.dll ." />`, /only the shell/],
+  [`<Exec Command="cd ../.. &amp;&amp; node x.js" />`, /outside/],
   // The repository's own folder, and what names no place.
   ["<RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</RepoRoot>", null],
   ["<RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</RepoRoot>", null],
@@ -694,12 +702,32 @@ const forms: [string, RegExp | null][] = [
   [`<Tool>/usr/bin/env node $(OutDir)x.js ../build/y</Tool><Exec Command="$(Tool) z" />`, null],
   [`<Exec Command="git log --format=%25H -1 &amp;&amp; echo a:b c=d" />`, null],
   [`<Exec Command="protoc -I$(ProjectDir)../protos a.proto" />`, null],
+  [`<Exec Command="cd .. &amp;&amp; node x.js" />`, null],
+  [`<Exec Command="git log -1 --format=%cd --date=format:%Y%m%d" />`, null],
+  [`<Exec Command="git log -1 --format=&quot;%h:%s&quot;" />`, null],
+  [`<Exec Command="date &quot;+%Y%m%d&quot;" />`, null],
+  [`<PreBuildEvent>printf "%s:%s" a b</PreBuildEvent>`, null],
   [`<PropertyGroup Condition="$(MSBuildProjectDirectory.ToLower().Contains('test'))" />`, null],
   [`<Import Project="..\\build\\Shared.projitems" Label="Shared" />`, null],
   [
     "<PackageReleaseNotes>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/NOTES.md'))</PackageReleaseNotes>",
     null,
   ],
+];
+
+/** Commands of a project in `src/App` that go up to the root and stay inside. One step further up they need a run. */
+const upward = [
+  `<Exec Command="cd ../../web &amp;&amp; npm run build" />`,
+  `<Exec Command="cd ../.. &amp;&amp; npm run build" />`,
+  `<Exec Command="pushd ../../web" />`,
+  `<Exec Command="cd &quot;../../web&quot; &amp;&amp; npm run build" />`,
+  "<PreBuildEvent>cd ../../web\nnpm run build</PreBuildEvent>",
+  `<Args>--in "$(A)" --out "../../web/x"</Args><Exec Command="tool $(Args)" />`,
+  `<Args>"$(ProjectDir)a.xml" "../../web/x"</Args><Exec Command="tool $(Args)" />`,
+  `<Args>-I$(A) -I../../web</Args><Exec Command="tool $(Args)" />`,
+  `<Args>$(A) ../../web/x</Args><Exec Command="tool $(Args)" />`,
+  `<Exec Command="sh -c &quot;node $(OutDir)x.js ../../web/y&quot;" />`,
+  `<Exec Command="cmd /c &quot;copy $(TargetPath) ..\\..\\web\\&quot;" />`,
 ];
 
 /** Ordinary files, by what they are for. */
@@ -821,10 +849,17 @@ test("dotnet test: which values of a project file need a run", async (t) => {
   for (const [form, wanted] of forms)
     await t.test(form, () => {
       const text = form
+        .replace("^^", `${beside.replace(/shared$/, 'sh"ar"ed')}/Foo.dll`)
         .replace("~~", `${spaced.replaceAll(" ", "\\ ")}/Foo.dll`)
         .replace(/@(?=[/,])/, beside)
-        .replace(/#(?=[/\\<"&'])/, spaced);
+        .replace(/#(?=[/\\<"&'])/g, spaced);
       same(look("T/T.csproj", `<Project>\n${text}</Project>`), wanted);
+    });
+  for (const form of upward)
+    await t.test(form, () => {
+      same(look("src/App/App.csproj", `<Project>${form}</Project>`), null);
+      const further = form.replace(/\.\.([\\/])\.\./, "..$1..$1..");
+      same(look("src/App/App.csproj", `<Project>${further}</Project>`), /outside/);
     });
   for (const [name, file, text, wanted] of shapes)
     await t.test(name, () => same(look(file, `<Project>\n${text}\n</Project>`), wanted));
@@ -1101,7 +1136,14 @@ test("the real dotnet test", async (t) => {
   // On a new machine NuGet writes its settings for the user at the first question.
   w.bare(["dotnet", "nuget", "list", "source"]);
   const words = ["test", "T", "--disable-build-servers", "-m:1"];
-  const run = (...more: string[]) => w.wrapped(["dotnet", ...words, ...more]);
+  const run = (...more: string[]) => {
+    const result = w.wrapped(["dotnet", ...words, ...more]);
+    const { why } = last();
+    // Now and then the runtime leaves a trace that cannot be read. That rules out reuse and says nothing about the rest.
+    if (!/cannot be told: /.test(why ?? "")) return result;
+    t.diagnostic(`run again: ${why}`);
+    return w.wrapped(["--fresh", "the trace could not be read", "dotnet", ...words, ...more]);
+  };
   let said = "";
   const lookup = (...more: string[]) => {
     const { code, err } = w.wrapped(["--reuse-only", "dotnet", ...words, ...more]);

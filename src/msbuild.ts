@@ -138,6 +138,8 @@ function check({ tag, name, value, from = "" }: Value, command: boolean, given: 
   for (const path of paths) {
     // A property that a command takes may be a path with a space in it, or words of the command.
     const one = command ? single(path.trim()) : path.trim();
+    // Of those `follow` has looked at each one that does not begin at the top.
+    if (command && !isAbsolute(one) && !/^[a-z]:/i.test(one)) continue;
     inside(one, place, assembly ? "assembly" : "path");
   }
 }
@@ -311,7 +313,7 @@ function found(file: boolean, args: string[], inner: string, { folder, homes, ro
 /** A program of the system at the start of a command. They are left open like those on `PATH`. */
 const system = /^\/(usr\/)?bin\/[\w.+-]+(?=\s|$)/;
 /** Text of a command as one path: a `..` behind a space begins another word, which is looked at by itself. */
-const single = (text: string) => text.replace(system, "").replace(/(\s)\.\.(?![\w.])/g, "$1-");
+const single = (text: string) => text.replace(system, "").replace(/(\s)(?:\.\.\/)*\.\.(?![\w.])/g, "$1-");
 
 /** A word of a command, cut where a path may begin: behind an option such as `-I`, or behind one of `:,=@`. */
 const pathsOf = (word: string) => [
@@ -326,11 +328,13 @@ const pathsOf = (word: string) => [
 /** What may be one path in a command although it holds spaces or other signs: quoted text, and `a\ b`. */
 function wholes(command: string): string[] {
   const words = [...command.matchAll(/(?:"[^"\n]*"|'[^'\n]*'|\/ (?=\S)|[^\s"'<>;&|])+/g)]
-    .filter(([word]) => /["']|\/ /.test(word))
+    // With quotes only around it and no other sign in it, a word is looked at like any other.
+    .filter(([word]) => /["'].*[\s;&|`=<>()]|[^"']["']+[^"']|\/ /.test(word))
     .map(([word]) => word.replace(/["']/g, "").replaceAll("/ ", " "));
   // Quotes may stand within quotes, so what lies between any two counts too.
   const between = command.split("\n").flatMap((line) => line.split(/["']/).slice(1, -1));
-  return [...words, ...between].filter((text) => /[\s;&|`=<>()]/.test(text));
+  const texts = [...words, ...between.filter((text) => /[\s;&|`=<>()]/.test(text))];
+  return texts.flatMap((text) => text.split(";"));
 }
 
 /** Throws when a word of a command leads out of the checkout, or may do so. `from` is the folder it begins in. */
@@ -347,7 +351,8 @@ function follow(command: string, from: string, place: Place): void {
     for (const word of words) {
       if (word.includes("://")) throw new Stray(`names ${word} in a command, which may answer otherwise each time`);
       for (const path of pathsOf(word)) {
-        if (/^~|\$\{?[a-z_]|%[a-z_][\w()]*[%:]/i.test(path))
+        // `%A%` and `%A:~0,9%` are variables, `%Y%m%d` and `%h:%s` are formats.
+        if (/^~|\$\{?[a-z_]|%[a-z_][\w()]+(%|:(?!%))|%[a-z_](%(?![a-z_%])|:~)/i.test(path))
           throw new Stray(`names ${word} in a command, which only the shell can tell`);
         for (const folder of folders) inside(joined([folder, path]), place, "command");
       }
@@ -356,7 +361,7 @@ function follow(command: string, from: string, place: Place): void {
       const to = rest.filter((word) => !/^(\/d|-[LP])$/i.test(word));
       folders.push(joined([folders.at(-1) ?? "", to[0] ?? "~"]));
       // Windows takes a folder with spaces here without quotes.
-      whole.push(to.join(" "));
+      if (to.length > 1) whole.push(to.join(" "));
     }
   }
   for (const path of whole.flatMap(pathsOf))

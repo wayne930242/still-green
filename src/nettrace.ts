@@ -22,8 +22,9 @@ export function readTrace(bytes: Buffer): Traced[] {
   if (bytes.toString("latin1", 0, 8) !== "Nettrace" || bytes.toString("latin1", 12, intro) !== "!FastSerialization.1")
     throw new Error("no trace of the .NET runtime");
   let at = intro;
+  const unread = (why: string) => new Error(`${why} at byte ${at} of ${bytes.length}`);
   const expect = (tag: number) => {
-    if (bytes[at] !== tag) throw new Error("the trace cannot be read");
+    if (bytes[at] !== tag) throw unread("the trace cannot be read");
     at++;
   };
   while (bytes[at] !== nothing) {
@@ -40,7 +41,7 @@ export function readTrace(bytes: Buffer): Traced[] {
       const size = bytes.readInt32LE(at);
       at += 4;
       at += (4 - (at % 4)) % 4;
-      if (size < 0 || at + size >= bytes.length) throw new Error("the trace is cut short");
+      if (size < 0 || at + size >= bytes.length) throw unread("the trace is cut short");
       const block = bytes.subarray(at, at + size);
       if (type === "MetadataBlock")
         for (const { payload } of blobs(block)) {
@@ -64,7 +65,7 @@ export function readTrace(bytes: Buffer): Traced[] {
           const order = block.readUInt32LE(i + 8);
           if (order !== 0 && !last.get(Number(block.readBigUInt64LE(i)))?.includes(order)) throw lost();
         }
-      } else if (type !== "StackBlock") throw new Error("the trace cannot be read");
+      } else if (type !== "StackBlock") throw unread("the trace cannot be read");
       at += size;
     }
     expect(end);
