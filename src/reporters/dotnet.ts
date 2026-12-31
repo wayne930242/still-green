@@ -42,8 +42,8 @@ interface Where {
   cwd: string;
   /** The folders VSTest writes its reports into. */
   places: string[];
-  /** Those among them that were not there before. */
-  made: string[];
+  /** Those among them that were not there before, and what lay beside each. */
+  made: { place: string; beside: string }[];
   /** How the names of our reports begin. */
   mark: string;
   /** The caller asked for this kind of report, so there is none of ours. */
@@ -91,11 +91,13 @@ export function readResults({ cwd, places, made, mark, trx, since, printed, trac
     const copies = plain(/<Deployment\s[^>]*\brunDeploymentRoot="([^"]+)"/.exec(text)?.[1] ?? "");
     if (/^[^\\/]*[^\\/.]$/.test(copies)) rmSync(join(dirname(file), copies), { recursive: true, force: true });
   }
-  for (const place of made) {
+  for (const { place, beside } of made) {
     try {
       // Only an empty one goes: it came with our report.
       rmdirSync(place);
-      report.tidied = [...(report.tidied ?? []), realpathSync.native(dirname(place))];
+      // Then the folder around it says nothing, unless something else came or went there.
+      const around = dirname(place);
+      if (namesIn(around) === beside) report.tidied = [...(report.tidied ?? []), realpathSync.native(around)];
     } catch {}
   }
   if (reports === 0) partial();
@@ -113,6 +115,15 @@ export function readResults({ cwd, places, made, mark, trx, since, printed, trac
 interface Binary {
   codeBase: string;
   home: ReturnType<typeof projectFolder>;
+}
+
+/** The names in a folder, as one text to compare. */
+export function namesIn(folder: string): string {
+  try {
+    return JSON.stringify(readdirSync(folder).sort());
+  } catch {
+    return "";
+  }
 }
 
 const named = (folder: string, ending: string): string[] => {

@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { type Adapter, type Plan, scratchFile, shown, type Word } from "../adapter.ts";
 import type { Command } from "../child.ts";
 import { harmless, plain, withoutComments } from "../msbuild.ts";
-import { readResults, traceSettings } from "../reporters/dotnet.ts";
+import { namesIn, readResults, traceSettings } from "../reporters/dotnet.ts";
 import { filesNamed } from "../tree.ts";
 import { other } from "./other.ts";
 
@@ -51,7 +51,7 @@ const leaving = /\b(MSTest|NUnit|xunit\.v3)\b/i;
 /** A property that names a file of settings. */
 const settingsFile = /\b(RunSettingsFilePath|VSTestSetting)\b/i;
 /** The files any project may take in. */
-const shared = ["*.proj", "*.props", "*.targets", "*.rsp"].map((name) => `:(icase)${name}`);
+const shared = ["*.proj", "*.projitems", "*.props", "*.targets", "*.rsp"].map((name) => `:(icase)${name}`);
 
 /** `dotnet test` with VSTest on SDK 8. Whatever cannot be read gives the exit code and the time only. */
 export const dotnetTest: Adapter = (command) => {
@@ -96,7 +96,9 @@ export const dotnetTest: Adapter = (command) => {
     : typed.results === null
       ? projects.map((file) => join(dirname(file), "TestResults"))
       : [resolve(command.cwd, typed.results)];
-  const made = places.filter((place) => !existsSync(place));
+  const made = places
+    .filter((place) => !existsSync(place))
+    .map((place) => ({ place, beside: namesIn(dirname(place)) }));
   const ours = trx
     ? []
     : [...(own ? ["--results-directory", scratchFile] : []), "--logger", `trx;LogFilePrefix=${mark}`];

@@ -69,7 +69,8 @@ class Stray extends Error {}
 /** These name a place in what is built or packed, or take files away. */
 const placing = /^(PackagePath|TargetPath|Link|LogicalName|Remove|Exclude)$/i;
 /** These name no file, whatever a function makes of them. */
-const stamping = /(Version(Prefix|Suffix)?|Copyright|Description|Title|Authors|Company|Product|SourceRevisionId)$/i;
+const stamping =
+  /(Version(Prefix|Suffix)?|Copyright|Description|ReleaseNotes|Title|Authors|Company|Product|SourceRevisionId)$/i;
 const commanding = /^(Command|PreBuildEvent|PostBuildEvent)$/i;
 
 /**
@@ -104,7 +105,8 @@ export function strays(file: string, text: string, place: Place, env: NodeJS.Pro
     // What the build only prints decides nothing.
     if (/^(Message|Warning|Error)$/i.test(each.tag) && /^Text$/i.test(each.name)) continue;
     try {
-      check(each, commanding.test(each.name) || parts.has(each.name.toLowerCase()), given, place);
+      const part = each.name === each.tag && parts.has(each.name.toLowerCase());
+      check(each, commanding.test(each.name) || part, given, place);
     } catch (error) {
       if (!(error instanceof Stray)) throw error;
       return `${error.message} (line ${xml.slice(0, each.at).split("\n").length})`;
@@ -117,7 +119,7 @@ export function strays(file: string, text: string, place: Place, env: NodeJS.Pro
 function check({ tag, name, value, from = "" }: Value, command: boolean, given: Set<string>, place: Place): void {
   for (const [, property = ""] of value.matchAll(/\$\(\s*(\w+)\s*[).[]/g))
     if (given.has(property.toLowerCase())) throw new Stray(`takes ${property} from the environment`);
-  if (/GetEnvironmentVariable|ExpandEnvironmentVariables|GetRegistryValue|\$\(Registry:/i.test(value))
+  if (/(Get|Expand)EnvironmentVariable|GetRegistryValue|\$\(\s*(Registry:|MSBuildProgramFiles32\b)/i.test(value))
     throw new Stray("asks for a setting of the machine");
   if (/^Build(ProjectReferences|Reference)$/i.test(name) && !/^\s*true\s*$/i.test(value))
     throw new Stray("leaves out the build of a project it refers to");
@@ -125,15 +127,19 @@ function check({ tag, name, value, from = "" }: Value, command: boolean, given: 
   const text = read(value, place, stamping.test(name));
   if (command) {
     follow(text, read(from, place), place);
-    return;
+    if (commanding.test(name)) return;
   }
-  if (/^Import$/i.test(tag) && name === "Project" && !/\.(\w*proj|props|targets)$/i.test(text.trim()))
+  if (/^Import$/i.test(tag) && name === "Project" && !/\.(\w*proj|projitems|props|targets)$/i.test(text.trim()))
     throw new Stray(`takes in ${value.trim()}, which still-green does not read`);
   const paths = /^Condition$/i.test(name)
     ? [...text.matchAll(/'([^']*)'/g)].map(([, part = ""]) => part)
     : text.split(/[;=]/);
   const assembly = /^HintPath$/i.test(name) || /^Reference$/i.test(tag);
-  for (const path of paths) inside(path.trim(), place, assembly ? "assembly" : "path");
+  for (const path of paths) {
+    // A property that a command takes may be a path with a space in it, or words of the command.
+    const one = command ? single(path.trim()) : path.trim();
+    inside(one, place, assembly ? "assembly" : "path");
+  }
 }
 
 /** The folders whose place is known, at the start of a path. */
@@ -141,20 +147,23 @@ const known = /^\$\((MSBuildThisFileDirectory|MSBuildProjectDirectory|ProjectDir
 /** Properties that hold a place by their name. A part cut out of one may be a place above it. */
 const placed = /\$\([\w-]*(Dir|Directory|Folder|Path|Root)\)/i;
 const parent = /(?<![\w.])\.\.(?![\w.])/;
-/** A `..` beside a value that MSBuild works out. */
-const unknownParent = /[$@%]\(.*(?<![\w.])\.\.(?![\w.])|(^|\/)\.\.[$@%]\(/s;
 
 /**
  * Throws when a path leads out of the checkout, or may do so. One that is not there counts in a command only when it
  * goes up, since `/p` may be an option.
  */
 function inside(path: string, { folder, homes, root }: Place, kind: "path" | "assembly" | "command" = "path"): void {
+  if (path === "/dev/null") return;
   const way = path.replace(known, "./");
   // Whoever built it, this command may not build it again.
   if (/(^|\/)(bin|obj)\//i.test(way) && (kind === "assembly" || /(^|\/|\))\.\.\//.test(way)))
     throw new Stray(`names ${path}, which another build made`);
-  if (unknownParent.test(way)) throw new Stray(`names ${path}, which may lie outside the checkout`);
-  const fixed = way.replace(/[^/]*([*?]|[$@%]\().*$/s, "");
+  // A `..` beside a value that MSBuild works out.
+  const unknown = way.search(/[$@%]\(/);
+  if (unknown >= 0 && (parent.test(way.slice(unknown)) || /(^|\/)\.\.[$@%]\(/.test(way)))
+    throw new Stray(`names ${path}, which may lie outside the checkout`);
+  const open = way.search(/[*?]|[$@%]\(/);
+  const fixed = open < 0 ? way : way.slice(0, way.lastIndexOf("/", open) + 1);
   const up = /(^|\/)\.\.(\/|$)/.test(fixed);
   if (/^\/+$/.test(fixed) || !(up || isAbsolute(fixed))) return;
   const own = /^\$\(MSBuildThisFileDirectory\)/i.test(path);
@@ -205,6 +214,8 @@ const placeless = [
 const keeping = [
   /^\.(TrimEnd|Replace)\([\s"'`/,]*\)\s*/i,
   /^\.((ToString|Trim)\(\)|Length)\s*/i,
+  // In other letters a place may be another one, but not for a question about it.
+  /^\.To(Lower|Upper)(Invariant)?\(\)(?=\.(Contains|StartsWith|EndsWith|Equals|IndexOf)\()/i,
   /^\.(Contains|StartsWith|EndsWith|Equals|IndexOf)\(([^()$]|\$\([^()]*\))*\)\s*/i,
 ];
 
@@ -297,26 +308,57 @@ function found(file: boolean, args: string[], inner: string, { folder, homes, ro
   return file ? `$(FoundRoot)/${name}` : "$(FoundRoot)";
 }
 
+/** A program of the system at the start of a command. They are left open like those on `PATH`. */
+const system = /^\/(usr\/)?bin\/[\w.+-]+(?=\s|$)/;
+/** Text of a command as one path: a `..` behind a space begins another word, which is looked at by itself. */
+const single = (text: string) => text.replace(system, "").replace(/(\s)\.\.(?![\w.])/g, "$1-");
+
+/** A word of a command, cut where a path may begin: behind an option such as `-I`, or behind one of `:,=@`. */
+const pathsOf = (word: string) => [
+  ...word
+    .split(/(?=\.\.(?:\/|$)|\/|~|[a-z]:\/|\$\()(?<=^-+\w*|[:,=@])(?<!(?:^|[:,=@])[a-z]:)/i)
+    .map((part) => part.replace(/[:,=@]$/, ""))
+    .flatMap((part) => [part, ...part.split(",").slice(0, -1)]),
+  // `-IC:/x` may be a drive behind an option.
+  ...(/[a-z]:\/.*$/is.exec(word) ?? []),
+];
+
+/** What may be one path in a command although it holds spaces or other signs: quoted text, and `a\ b`. */
+function wholes(command: string): string[] {
+  const words = [...command.matchAll(/(?:"[^"\n]*"|'[^'\n]*'|\/ (?=\S)|[^\s"'<>;&|])+/g)]
+    .filter(([word]) => /["']|\/ /.test(word))
+    .map(([word]) => word.replace(/["']/g, "").replaceAll("/ ", " "));
+  // Quotes may stand within quotes, so what lies between any two counts too.
+  const between = command.split("\n").flatMap((line) => line.split(/["']/).slice(1, -1));
+  return [...words, ...between].filter((text) => /[\s;&|`=<>()]/.test(text));
+}
+
 /** Throws when a word of a command leads out of the checkout, or may do so. `from` is the folder it begins in. */
 function follow(command: string, from: string, place: Place): void {
   // After a `cd` in parentheses the old folder counts again, so each word has to stay inside from every one.
   const folders = ["", from];
+  const whole = wholes(command);
   for (const line of command.split(/[\n;&|`]+/)) {
     const [first = "", ...rest] = line
       .split(/[\s"'=<>]+/)
       .map((word) => word.replace(/^\(+/, "").replace(/^([^(]*?)\)+$/, "$1"))
       .filter(Boolean);
-    // The system's own programs are left open like those on `PATH`.
-    const words = /^\/(usr\/)?bin\/[\w.+-]+$/.test(first) ? rest : [first, ...rest];
+    const words = system.test(first) ? rest : [first, ...rest];
     for (const word of words) {
-      if (word === "/dev/null") continue;
-      // An option may stand right before its path.
-      const path = word.replace(/^((-+\w*:?|\/\w+:|@)(?=\.\.(\/|$)|\/|~)|[^/]*[:,](?=\.\.(\/|$)|~))/, "");
-      if (/^~|\$\{?[a-z_]|%[a-z_]\w+%/i.test(path))
-        throw new Stray(`names ${word} in a command, which only the shell can tell`);
-      for (const folder of folders) inside(joined([folder, path]), place, "command");
+      if (word.includes("://")) throw new Stray(`names ${word} in a command, which may answer otherwise each time`);
+      for (const path of pathsOf(word)) {
+        if (/^~|\$\{?[a-z_]|%[a-z_][\w()]*[%:]/i.test(path))
+          throw new Stray(`names ${word} in a command, which only the shell can tell`);
+        for (const folder of folders) inside(joined([folder, path]), place, "command");
+      }
     }
-    if (/^(cd|chdir|pushd)$/i.test(first))
-      folders.push(joined([folders.at(-1) ?? "", rest.find((word) => !/^(\/d|-[LP])$/i.test(word)) ?? "~"]));
+    if (/^(cd|chdir|pushd)$/i.test(first)) {
+      const to = rest.filter((word) => !/^(\/d|-[LP])$/i.test(word));
+      folders.push(joined([folders.at(-1) ?? "", to[0] ?? "~"]));
+      // Windows takes a folder with spaces here without quotes.
+      whole.push(to.join(" "));
+    }
   }
+  for (const path of whole.flatMap(pathsOf))
+    for (const folder of folders) inside(joined([folder, single(path)]), place, "command");
 }

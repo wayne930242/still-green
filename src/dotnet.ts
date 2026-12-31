@@ -104,7 +104,7 @@ export function readBuild(command: Command, checkout: Checkout, { builds, spare,
   if (contents.length > 0) state.packages = digest(JSON.stringify(contents)).slice(0, 12);
 
   const named = new Set([...checkout.files.keys(), ...checkout.inner, ...inputs.map(show)]);
-  const files = [...named].filter((file) => /\.(\w*proj|props|targets|slnx?|rsp)$/i.test(file));
+  const files = [...named].filter((file) => /\.(\w*proj|projitems|props|targets|slnx?|rsp)$/i.test(file));
   const settings = new Set<string>();
   const secrets: string[] = [];
   const homes = files.filter((file) => /proj$/i.test(file)).map((file) => dirname(join(root, file)));

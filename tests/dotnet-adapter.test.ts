@@ -75,6 +75,7 @@ pause(5);
 const start = new Date().toISOString();
 pause(5);
 if (told("writes")) writeFileSync(join(dirname(built), told("writes")), String(process.pid));
+if (told("leaves")) mkdirSync(join(home, told("leaves")));
 if (told("scenario") === "stop") {
   process.kill(process.ppid, "SIGTERM");
   setTimeout(() => {}, 20_000);
@@ -583,7 +584,8 @@ function shared(w: { cwd: string }) {
   return folder;
 }
 
-/** What stands in a project file, and why it needs a run, or null. `@` stands for the folder beside the checkout. */
+/** What stands in a project file, and why it needs a run, or null. `@` stands for a folder beside the checkout, `#` for
+ * one with a space in its name. */
 const forms: [string, RegExp | null][] = [
   // Functions that find a place still-green does not know.
   [hint("$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/shared/Foo.dll"), /GetFolderPath.* follow/],
@@ -636,6 +638,33 @@ const forms: [string, RegExp | null][] = [
   [`<Exec Command="cp ../../none/Foo.dll ." />`, /outside/],
   [`<Exec WorkingDirectory=".." Command="cp ../shared/Foo.dll ." />`, /outside/],
   [`<Fetch>cp ../../shared/Foo.dll .</Fetch><Exec Command="$(Fetch)" />`, /outside/],
+  // Quoted text and other paths with a space.
+  [`<Exec Command="cp &quot;#/Foo.dll&quot; ." />`, /my shared\/Foo\.dll, outside/],
+  [`<Exec Command="cp '#/Foo.dll' ." />`, /outside/],
+  [`<PostBuildEvent>copy "#\\Foo.dll" "$(TargetDir)"</PostBuildEvent>`, /outside/],
+  [`<PreBuildEvent>echo "don't"\n cp '#/Foo.dll' .</PreBuildEvent>`, /outside/],
+  [`<Exec Command="sh -c &quot;cp '#/Foo.dll' .&quot;" />`, /outside/],
+  [`<Exec Command="sh -c &quot;cp \\&quot;#/Foo.dll\\&quot; .&quot;" />`, /outside/],
+  [`<Exec Command="cc -I&quot;#&quot; a.c" />`, /outside/],
+  [`<Exec Command="pack &quot;--from=#/Foo.dll&quot;" />`, /outside/],
+  [`<Exec Command="cp &quot;#/$(Name).dll&quot; ." />`, /outside/],
+  [`<Exec Command="cp ~~ ." />`, /outside/],
+  [`<Exec Command="cp &quot;../My Tools/../../shared/Foo.dll&quot; ." />`, /outside/],
+  [`<Exec Command="cp &quot;$(Tools) old/../Foo.dll&quot; ." />`, /may lie outside/],
+  [`<Exec Command="cd #" />`, /outside/],
+  [`<From>#</From><Exec Command="ls &quot;$(From)&quot;" />`, /outside/],
+  [`<PostBuildEvent>call "%ProgramFiles(x86)%\\Vendor\\x.exe"</PostBuildEvent>`, /only the shell/],
+  [`<Exec Command="copy %Shared:~0,9%\\Foo.dll ." />`, /only the shell/],
+  // What a command fetches, and other ways to write a place.
+  [`<Exec Command="curl -o api.json https://example.com/api.json" />`, /answer otherwise each time/],
+  [`<Api>https://example.com/api.json</Api><Exec Command="curl $(Api)" />`, /answer otherwise each time/],
+  [hint("$(MSBuildProgramFiles32)\\Vendor\\x.dll"), /setting of the machine/],
+  [`<Exec Command="csc /reference:@/Foo.dll" />`, /outside/],
+  [`<Exec Command="csc -lib:@,x a.cs" />`, /outside/],
+  [`<Exec Command="pack --from-dir:@/Foo.dll" />`, /outside/],
+  [`<Exec Command="run -v @/Foo.dll:/data" />`, /outside/],
+  [`<Exec Command="protoc -I$(ProjectDir)../../shared a.proto" />`, /outside/],
+  [hint("$(MSBuildProjectDirectory.ToLower())/Foo.dll"), /ToLower.* follow/],
   // The repository's own folder, and what names no place.
   ["<RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</RepoRoot>", null],
   ["<RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</RepoRoot>", null],
@@ -659,6 +688,18 @@ const forms: [string, RegExp | null][] = [
   [`<Exec Command="cd ../build &amp;&amp; node x.js" />`, null],
   [`<Exec Command="node &quot;$(MSBuildThisFileDirectory)../build/x.js&quot; @(Compile->'%(Identity)', ' ')" />`, null],
   ["<PostBuildEvent>node $(ProjectDir)../build/x.js $(TargetPath)</PostBuildEvent>", null],
+  [`<PostBuildEvent>copy "$(TargetPath)" "$(ProjectDir)..\\build\\my tools\\"</PostBuildEvent>`, null],
+  [`<Exec Command="sh -c &quot;node $(OutDir)x.js ../build/y&quot;" />`, null],
+  [`<Exec Command="/bin/sh -c &quot;node $(OutDir)x.js&quot; > /dev/null" />`, null],
+  [`<Tool>/usr/bin/env node $(OutDir)x.js ../build/y</Tool><Exec Command="$(Tool) z" />`, null],
+  [`<Exec Command="git log --format=%25H -1 &amp;&amp; echo a:b c=d" />`, null],
+  [`<Exec Command="protoc -I$(ProjectDir)../protos a.proto" />`, null],
+  [`<PropertyGroup Condition="$(MSBuildProjectDirectory.ToLower().Contains('test'))" />`, null],
+  [`<Import Project="..\\build\\Shared.projitems" Label="Shared" />`, null],
+  [
+    "<PackageReleaseNotes>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/NOTES.md'))</PackageReleaseNotes>",
+    null,
+  ],
 ];
 
 /** Ordinary files, by what they are for. */
@@ -767,6 +808,9 @@ test("dotnet test: which values of a project file need a run", async (t) => {
   const beside = shared({ cwd: w.cwd }).replaceAll("\\", "/");
   for (const name of ["All.sln", "version.txt", "Directory.Build.props", "T/T.csproj", "build/deep/x.txt"])
     w.write(name, "x");
+  const spaced = `${dirname(beside)}/my shared`;
+  mkdirSync(spaced);
+  writeFileSync(`${spaced}/Foo.dll`, "x");
   const look = (file: string, text: string) => {
     const path = join(w.cwd, file);
     const homes = /proj$|\.sln$/.test(file) ? [] : [join(w.cwd, "T")];
@@ -776,11 +820,27 @@ test("dotnet test: which values of a project file need a run", async (t) => {
     wanted === null ? assert.equal(seen, null) : assert.match(seen ?? "nothing", wanted);
   for (const [form, wanted] of forms)
     await t.test(form, () => {
-      const text = form.replace("@/", `${beside}/`);
+      const text = form
+        .replace("~~", `${spaced.replaceAll(" ", "\\ ")}/Foo.dll`)
+        .replace(/@(?=[/,])/, beside)
+        .replace(/#(?=[/\\<"&'])/, spaced);
       same(look("T/T.csproj", `<Project>\n${text}</Project>`), wanted);
     });
   for (const [name, file, text, wanted] of shapes)
     await t.test(name, () => same(look(file, `<Project>\n${text}\n</Project>`), wanted));
+  await t.test("a very long value", () => {
+    const began = performance.now();
+    const [value, word] = ["a".repeat(200_000), "b".repeat(200_000)];
+    same(look("T/T.csproj", `<Project><A>${value}</A><Exec Command="${word}" /></Project>`), null);
+    assert.ok(performance.now() - began < 2000);
+  });
+  await t.test("a path outside where nothing lies yet", () => {
+    const file = `${beside}/later.props`;
+    const text = `<Project><Import Project="${file}" Condition="Exists('${file}')" /></Project>`;
+    same(look("T/T.csproj", text), null);
+    writeFileSync(file, "<Project />");
+    same(look("T/T.csproj", text), /later\.props, outside/);
+  });
   for (const [file, text] of Object.entries(large)) w.write(file, text);
   for (const [file, text] of Object.entries(large))
     if (/\.(csproj|props|targets|sln)$/.test(file)) await t.test(`large: ${file}`, () => same(look(file, text), null));
@@ -893,6 +953,11 @@ test("dotnet test: reports and collectors the caller asked for", withFake, async
     w.write("T/Tests.cs", "// other");
     assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
     assert.equal(w.lookup("T"), 0, w.said());
+    // Git does not see an empty folder that the tests leave beside it.
+    w.tell("leaves", "left");
+    assert.equal(w.wrapped(["--fresh", "to leave a folder", "dotnet", "test", "T"]).code, 0);
+    assert.match(w.last().why ?? "", /^the folder T was written during the run/);
+    rmSync(join(w.temp, "leaves"));
     // What the tests leave there is a file nobody declared.
     w.tell("attaches", "yes");
     assert.equal(w.wrapped(["--fresh", "to attach", "dotnet", "test", "T"]).code, 0);

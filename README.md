@@ -203,9 +203,9 @@ It is taken out again, and so is the folder when still-green made it and nothing
 - a word in `Directory.Build.rsp` or `MSBuild.rsp` that says more than how MSBuild prints and how many processes it uses;
 - a source, a declared input or a submodule's file that came with an older time than the build, such as a file moved into place. MSBuild passes over it; `touch` it;
 - a floating package version;
-- a project, props or targets file that names a path outside the checkout, or one still-green cannot follow: `..` behind a property, a variable of the environment, a search above the file (`GetPathOfFileAbove`) that finds nothing in the checkout, or an import of another kind of file;
+- a project, props or targets file that names a path outside the checkout where something lies, or one still-green cannot follow: `..` behind a property, a variable of the environment, a search above the file (`GetPathOfFileAbove`) that finds nothing in the checkout, or an import of another kind of file. A path outside the checkout where nothing lies yet, such as an optional import, keeps reuse until something lies there;
 - a property function still-green does not know, such as `GetFolderPath` or `GetParent`, or one that cuts a part out of a folder's path. It knows those that join paths, search above the file, or give a text, a number, a time or an answer. In a version or a description others do no harm, unless they ask for files or the environment, and what a build only prints does not count;
-- a command (`Exec`, `PreBuildEvent`, `PostBuildEvent`) with a word that leads out of the checkout, `~`, or a variable of the shell (`$NAME`, `%NAME%`). `/dev/null` and a program in `/bin` or `/usr/bin` that begins a command are fine;
+- a command (`Exec`, `PreBuildEvent`, `PostBuildEvent`) with a word that leads out of the checkout, `~`, a variable of the shell (`$NAME`, `%NAME%`) or an address (`https://…`). `/dev/null` and a program in `/bin` or `/usr/bin` that begins a command are fine;
 - a reference to what another build made: a `HintPath` into a `bin` or `obj`, or `BuildProjectReferences` set to false;
 - `--arch` or `--runtime` for another kind of machine;
 - `Directory.Build.props`, `Directory.Build.targets` or `Directory.Packages.props` above the checkout;
@@ -229,7 +229,7 @@ These stay open:
 - a retry that the test framework does not report;
 - a source edited while another build was reading it;
 - a `bin` and `obj` copied from another checkout: MSBuild does not build a copied F# library again, so its old binaries may pass;
-- a path outside the checkout where nothing lies yet, such as an optional import: a file that comes there later is not noticed. In a command such a path needs a run;
+- what a command of the build fetches without naming an address, such as `npm install`;
 - a test that starts a program from the `bin` of a project it does not refer to: this command does not build that project;
 - a test that deletes a file in `bin` which its next run needs.
 
