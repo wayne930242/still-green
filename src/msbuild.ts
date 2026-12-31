@@ -138,8 +138,8 @@ function check({ tag, name, value, from = "" }: Value, command: boolean, given: 
   for (const path of paths) {
     // A property that a command takes may be a path with a space in it, or words of the command.
     const one = command ? single(path.trim()) : path.trim();
-    // Of those `follow` has looked at each one that does not begin at the top.
-    if (command && !isAbsolute(one) && !/^[a-z]:/i.test(one)) continue;
+    // With quotes or an option in it, it is words, and `follow` has looked at each one that does not begin at the top.
+    if (command && /["']|(^|\s)-/.test(path.trim()) && !isAbsolute(one) && !/^[a-z]:/i.test(one)) continue;
     inside(one, place, assembly ? "assembly" : "path");
   }
 }

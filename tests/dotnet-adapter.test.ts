@@ -547,6 +547,11 @@ test("dotnet test: what lies outside the checkout counts or rules out reuse", wi
     });
   for (const [name, text, why] of [
     ["an import", `<Import Project="..\\shared\\common.props" />`, /^Directory\.Build\.props names .* outside/],
+    [
+      "an import by a property that a command takes too",
+      `<PropertyGroup><P>../shared</P></PropertyGroup><Import Project="$(P)/common.props" /><Target Name="L"><Exec Command="ls $(P)" /></Target>`,
+      /outside/,
+    ],
     ["a search", `<Import Project="$([MSBuild]::GetPathOfFileAbove('common.props'))" />`, /not in the checkout/],
   ] as const)
     await t.test(`${name} in Directory.Build.props`, () => {
@@ -673,6 +678,7 @@ const forms: [string, RegExp | null][] = [
   [`<Exec Command="copy %A%\\Foo.dll ." />`, /only the shell/],
   [`<Exec Command="copy %A:~0,9%\\Foo.dll ." />`, /only the shell/],
   [`<Exec Command="cd ../.. &amp;&amp; node x.js" />`, /outside/],
+  [`<P>../My Tool/bin/Debug/t.dll</P><Exec Command="dotnet &quot;$(P)&quot;" />`, /which another build made/],
   // The repository's own folder, and what names no place.
   ["<RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</RepoRoot>", null],
   ["<RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</RepoRoot>", null],
