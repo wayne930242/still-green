@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="3b384bee-32d3-4e27-be37-5c8616e48733" name="@host 2026-12-31 19:04:52" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-31T19:04:52.7159830+08:00" queuing="2026-12-31T19:04:52.7159830+08:00" start="2026-12-31T19:04:51.4763790+08:00" finish="2026-12-31T19:04:52.7195100+08:00" />
+  <TestSettings name="default" id="738b6b4a-b34b-49d4-afb2-4431116226c7">
+    <Deployment runDeploymentRoot="_host_2026-12-31_19_04_52" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="e82e47d6-e91f-4ec3-ad41-a4e6ffcafc5a" testId="5f3f334b-2c2f-a37b-bf6e-1fac8f4828b1" testName="App.Net.Connects" computerName="host" duration="00:00:00.0005437" startTime="2026-12-31T19:04:51.8145620+08:00" endTime="2026-12-31T19:04:51.8145620+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="e82e47d6-e91f-4ec3-ad41-a4e6ffcafc5a" />
+    <UnitTestResult executionId="3c130b59-72b3-43d1-aee5-e8108c962b3c" testId="d5e7a3bd-e102-ce2e-e7b7-7ed74ecb59ce" testName="App.Good.One" computerName="host" duration="00:00:00.0003265" startTime="2026-12-31T19:04:51.8149330+08:00" endTime="2026-12-31T19:04:51.8149330+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="3c130b59-72b3-43d1-aee5-e8108c962b3c" />
+    <UnitTestResult executionId="9f017989-7fc2-4cef-9660-16a3632e9a48" testId="025e0eaa-6e4a-8014-f2f5-e0ffb3d25348" testName="App.Good.Many(n: 2)" computerName="host" duration="00:00:00.0001086" startTime="2026-12-31T19:04:51.8145850+08:00" endTime="2026-12-31T19:04:51.8145850+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9f017989-7fc2-4cef-9660-16a3632e9a48" />
+    <UnitTestResult executionId="5ab3fad8-ed1b-4592-9bfc-e688b1c76df6" testId="19126c3c-1fd2-49ee-4566-4c0c635216b9" testName="App.Good.Later" computerName="host" duration="00:00:00.0010000" startTime="2026-12-31T19:04:51.8148980+08:00" endTime="2026-12-31T19:04:51.8148980+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="5ab3fad8-ed1b-4592-9bfc-e688b1c76df6">
+      <Output>
+        <ErrorInfo>
+          <Message>later</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="79704679-daae-486a-8b9f-f8a986046f35" testId="2a6d29b4-2aa5-74aa-9371-ece524d70f21" testName="App.Bad.No" computerName="host" duration="00:00:00.0038329" startTime="2026-12-31T19:04:51.8144710+08:00" endTime="2026-12-31T19:04:51.8144710+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="79704679-daae-486a-8b9f-f8a986046f35">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 1
+Actual:   2</Message>
+          <StackTrace>   at App.Bad.No() in @DIR@/Tests.cs:line 8
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="bc941968-92cc-469d-8e86-0898961407c4" testId="921f734c-4d1c-4982-e49f-4b7a96df7bb6" testName="App.Good+Inner.Deep" computerName="host" duration="00:00:00.0008541" startTime="2026-12-31T19:04:51.8038910+08:00" endTime="2026-12-31T19:04:51.8039000+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="bc941968-92cc-469d-8e86-0898961407c4" />
+    <UnitTestResult executionId="a25c5c31-c402-4d09-98ae-97bc28a660ed" testId="375b49bd-e6fd-e1ca-966f-7faaf55bc2e6" testName="App.Crash.Dies" computerName="host" duration="00:00:00.0000788" startTime="2026-12-31T19:04:51.8053110+08:00" endTime="2026-12-31T19:04:51.8053120+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a25c5c31-c402-4d09-98ae-97bc28a660ed" />
+    <UnitTestResult executionId="f2b44fd7-1a06-430a-88b4-385b435aadfc" testId="f3cb5663-0568-3c9a-86fe-5a3a247b3650" testName="App.Good.Many(n: 1)" computerName="host" duration="00:00:00.0001047" startTime="2026-12-31T19:04:51.8146010+08:00" endTime="2026-12-31T19:04:51.8146010+08:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f2b44fd7-1a06-430a-88b4-385b435aadfc" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="App.Good.One" storage="@bin@/debug/net8.0/t.dll" id="d5e7a3bd-e102-ce2e-e7b7-7ed74ecb59ce">
+      <Execution id="3c130b59-72b3-43d1-aee5-e8108c962b3c" />
+      <TestMethod codeBase="@BIN@/Debug/net8.0/T.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Good" name="One" />
+    </UnitTest>
+    <UnitTest name="App.Good+Inner.Deep" storage="@bin@/debug/net8.0/t.dll" id="921f734c-4d1c-4982-e49f-4b7a96df7bb6">
+      <Execution id="bc941968-92cc-469d-8e86-0898961407c4" />
+      <TestMethod codeBase="@BIN@/Debug/net8.0/T.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Good+Inner" name="Deep" />
+    </UnitTest>
+    <UnitTest name="App.Net.Connects" storage="@bin@/debug/net8.0/t.dll" id="5f3f334b-2c2f-a37b-bf6e-1fac8f4828b1">
+      <Execution id="e82e47d6-e91f-4ec3-ad41-a4e6ffcafc5a" />
+      <TestMethod codeBase="@BIN@/Debug/net8.0/T.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Net" name="Connects" />
+    </UnitTest>
+    <UnitTest name="App.Good.Many(n: 2)" storage="@bin@/debug/net8.0/t.dll" id="025e0eaa-6e4a-8014-f2f5-e0ffb3d25348">
+      <Execution id="9f017989-7fc2-4cef-9660-16a3632e9a48" />
+      <TestMethod codeBase="@BIN@/Debug/net8.0/T.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Good" name="Many" />
+    </UnitTest>
+    <UnitTest name="App.Bad.No" storage="@bin@/debug/net8.0/t.dll" id="2a6d29b4-2aa5-74aa-9371-ece524d70f21">
+      <Execution id="79704679-daae-486a-8b9f-f8a986046f35" />
+      <TestMethod codeBase="@BIN@/Debug/net8.0/T.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Bad" name="No" />
+    </UnitTest>
+    <UnitTest name="App.Good.Many(n: 1)" storage="@bin@/debug/net8.0/t.dll" id="f3cb5663-0568-3c9a-86fe-5a3a247b3650">
+      <Execution id="f2b44fd7-1a06-430a-88b4-385b435aadfc" />
+      <TestMethod codeBase="@BIN@/Debug/net8.0/T.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Good" name="Many" />
+    </UnitTest>
+    <UnitTest name="App.Crash.Dies" storage="@bin@/debug/net8.0/t.dll" id="375b49bd-e6fd-e1ca-966f-7faaf55bc2e6">
+      <Execution id="a25c5c31-c402-4d09-98ae-97bc28a660ed" />
+      <TestMethod codeBase="@BIN@/Debug/net8.0/T.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Crash" name="Dies" />
+    </UnitTest>
+    <UnitTest name="App.Good.Later" storage="@bin@/debug/net8.0/t.dll" id="19126c3c-1fd2-49ee-4566-4c0c635216b9">
+      <Execution id="5ab3fad8-ed1b-4592-9bfc-e688b1c76df6" />
+      <TestMethod codeBase="@BIN@/Debug/net8.0/T.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="App.Good" name="Later" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="5f3f334b-2c2f-a37b-bf6e-1fac8f4828b1" executionId="e82e47d6-e91f-4ec3-ad41-a4e6ffcafc5a" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d5e7a3bd-e102-ce2e-e7b7-7ed74ecb59ce" executionId="3c130b59-72b3-43d1-aee5-e8108c962b3c" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="025e0eaa-6e4a-8014-f2f5-e0ffb3d25348" executionId="9f017989-7fc2-4cef-9660-16a3632e9a48" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="19126c3c-1fd2-49ee-4566-4c0c635216b9" executionId="5ab3fad8-ed1b-4592-9bfc-e688b1c76df6" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2a6d29b4-2aa5-74aa-9371-ece524d70f21" executionId="79704679-daae-486a-8b9f-f8a986046f35" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="921f734c-4d1c-4982-e49f-4b7a96df7bb6" executionId="bc941968-92cc-469d-8e86-0898961407c4" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="375b49bd-e6fd-e1ca-966f-7faaf55bc2e6" executionId="a25c5c31-c402-4d09-98ae-97bc28a660ed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="f3cb5663-0568-3c9a-86fe-5a3a247b3650" executionId="f2b44fd7-1a06-430a-88b4-385b435aadfc" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="8" executed="7" passed="6" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.5.3.1+6b60a9e56a (64-bit .NET 8.0.31)
+[xUnit.net 00:00:00.03]   Discovering: T
+[xUnit.net 00:00:00.05]   Discovered:  T
+[xUnit.net 00:00:00.05]   Starting:    T
+[xUnit.net 00:00:00.08]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.08]       Expected: 1
+[xUnit.net 00:00:00.08]       Actual:   2
+[xUnit.net 00:00:00.08]       Stack Trace:
+[xUnit.net 00:00:00.08]         @DIR@/Tests.cs(8,0): at App.Bad.No()
+[xUnit.net 00:00:00.08]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+[xUnit.net 00:00:00.08]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.08]       later
+[xUnit.net 00:00:00.83]   Finished:    T
+Test 'App.Good.Later' was skipped in the test run.
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="host" outcome="Error" timestamp="2026-12-31T19:04:51.8140040+08:00">
+        <Text>[xUnit.net 00:00:00.08]     App.Bad.No [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="host" outcome="Warning" timestamp="2026-12-31T19:04:51.8149020+08:00">
+        <Text>[xUnit.net 00:00:00.08]     App.Good.Later [SKIP]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>
