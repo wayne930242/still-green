@@ -23,7 +23,7 @@ export interface Plan {
     /** Reads what the runner left. `printed` is the folder of the run's own, `since` when the run began. */
     read: (printed: string, since: number, traced: boolean) => Report;
   };
-  fault?: string;
+  fault?: string | string[];
   /** The command to start: the caller's words, with our reporter beside them when `reports` is set. */
   argv: string[];
   /** Our reporter runs along and writes events. Without it only the exit code is known. */

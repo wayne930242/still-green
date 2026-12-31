@@ -66,7 +66,7 @@ function ask({ command, tier, plan, project }: Subject): Question | null {
       ...(plan.version ? [plan.version, command.argv] : []),
     ]);
     const faults = [...tierFaults(tier), ...inputs.faults, ...wordFaults(command, plan, inputs)];
-    if (plan.fault) faults.push(plan.fault);
+    faults.push(...[plan.fault ?? []].flat());
     return { inputs, key, faults, hold };
   } catch (error) {
     return unknown(error instanceof Error ? error.message : String(error));

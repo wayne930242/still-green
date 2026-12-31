@@ -86,7 +86,7 @@ export const dotnetTest: Adapter = (command) => {
     workers: typed.workers,
     typed: { files: false, names: typed.names },
     version,
-    ...(faults[0] === undefined ? {} : { fault: faults[0] }),
+    fault: faults,
     dotnet: {
       hides: (line) => line.includes(mark) && /\.trx\s*$/.test(line.toString("latin1")),
       // A caller who traces the tests gets the trace asked for.

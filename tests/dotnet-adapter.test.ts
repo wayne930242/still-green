@@ -61,12 +61,14 @@ if (told("scenario") === "stop") {
   setTimeout(() => {}, 20_000);
 } else {
   scenarios.forEach((word, i) => {
-    const [, how, name] = /^(?:(lost|cut|blind):)?(.*)$/.exec(word);
+    const [, how, name] = /^(?:(lost|cut|blind|dropped):)?(.*)$/.exec(word);
     const file = (ending) => join(process.env.FIXTURES, name + ending);
     if (trace && how !== "blind") {
       // VSTest ends a test process that needs longer than this to end by itself, and by then the trace is not written.
       const patient = Number(process.env.VSTEST_TESTHOST_SHUTDOWN_TIMEOUT ?? 100) > 1000;
-      const events = gunzipSync(readFileSync(file(".nettrace.gz")));
+      let events = gunzipSync(readFileSync(file(".nettrace.gz")));
+      // As if the runtime had had no room for these events: they are gone, but their numbers are missed.
+      if (how === "dropped") events = Buffer.from(events.toString("latin1").replace("EventBlock", "StackBlock"), "latin1");
       writeFileSync(trace.replace("{pid}", String(100 + i)), patient ? events : events.subarray(0, -1000));
     }
     say(2, "a word on stderr " + i);
@@ -327,6 +329,7 @@ test("dotnet test: a run that connected is not reused", withFake, async (t) => {
     ["dns", /looked up/],
     ["pass+http", /opened a connection/],
     ["blind:pass", /not watched/],
+    ["dropped:pass", /lost events/],
   ] as const)
     await t.test(scenario, () => {
       const w = fake(t);
@@ -539,9 +542,10 @@ test("the real dotnet test", async (t) => {
     assert.equal(row.reusable, false);
     assert.equal(lookup("--no-build"), 75);
     assert.equal(lookup(), 75);
-    assert.equal(run().code, 1);
-    assert.deepEqual(last().failed, [["T/App.Good", "One"]]);
+    const { code } = run();
     w.write("T/Tests.cs", tests);
+    assert.equal(code, 1);
+    assert.deepEqual(last().failed, [["T/App.Good", "One"]]);
   });
   await t.test("a connection, though it stays on this machine and fails", () => {
     w.write("T/connect.txt", "yes");

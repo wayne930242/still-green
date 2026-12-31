@@ -133,10 +133,18 @@ export function readBuild(command: Command, checkout: Checkout, builds: string[]
     for (const file of checkout.files.keys()) {
       for (let at = file; at !== "." && !places.has(at); at = posixDirname(at)) places.add(at);
     }
-    for (const place of places) {
+    const sources = [...places].flatMap((place) => {
       const stat = lstatSync(join(root, place), { throwIfNoEntry: false });
-      if (stat && built.some((made) => stat.mtimeMs <= made.stat.mtimeMs && stat.ctimeMs > made.stat.ctimeMs))
-        return place;
+      return stat ? [{ place, stat }] : [];
+    });
+    const byChange = (a: { stat: Stats }, b: { stat: Stats }) => a.stat.ctimeMs - b.stat.ctimeMs;
+    const made = [...built].sort(byChange);
+    let [at, newest] = [0, Number.NEGATIVE_INFINITY];
+    for (const { place, stat } of sources.sort(byChange)) {
+      // Of what was built before this source came, the newest time.
+      for (; (made[at]?.stat.ctimeMs ?? Number.POSITIVE_INFINITY) < stat.ctimeMs; at++)
+        newest = Math.max(newest, made[at]?.stat.mtimeMs ?? newest);
+      if (stat.mtimeMs <= newest) return place;
     }
     return null;
   };

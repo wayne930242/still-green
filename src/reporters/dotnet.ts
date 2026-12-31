@@ -30,6 +30,9 @@ export const traceSettings = (folder: string) =>
     // Streaming would hold up the end of the process by a tenth of a second, and VSTest does not wait that long.
     "EventPipeOutputStreaming=0",
     "EventPipeRundown=0",
+    "EventPipeEnableStackwalk=0",
+    // In hexadecimal: 64 MB of memory at most. What finds no room is lost, which the trace shows.
+    "EventPipeCircularMB=40",
   ].map((setting) => `RunConfiguration.EnvironmentVariables.DOTNET_${setting}`);
 
 interface Where {
