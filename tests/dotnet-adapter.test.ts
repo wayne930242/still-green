@@ -112,11 +112,18 @@ function fake(t: TestContext, files: Record<string, string> = {}, config = {}) {
     assert.ok(row);
     return row;
   };
+  let said = "";
   return {
     ...w,
     last,
     run: (...words: string[]) => w.wrapped(["dotnet", "test", ...words]),
-    lookup: (...words: string[]) => w.wrapped(["--reuse-only", "dotnet", "test", ...words]).code,
+    lookup(...words: string[]) {
+      const { code, err } = w.wrapped(["--reuse-only", "dotnet", "test", ...words]);
+      said = err;
+      return code;
+    },
+    /** What still-green said to the last lookup. */
+    said: () => said,
     why: (...words: string[]) => w.wrapped(["why", "dotnet", ...words]).out,
     tell: (name: string, text: string) => writeFileSync(join(w.temp, name), text),
     /** Runs a command that has to end 0, and gives its record. */
@@ -191,7 +198,7 @@ test("dotnet test: a pass holds while its inputs and its build are the same", wi
   await t.test("the build of another configuration beside it says nothing", () => {
     w.write("T/bin/Release/net8.0/T.dll", "x");
     w.write("T/obj/Release/net8.0/T.dll", "x");
-    assert.equal(w.lookup("T"), 0);
+    assert.equal(w.lookup("T"), 0, w.said());
   });
   for (const [name, change] of [
     ["a new file in bin", () => w.write("T/bin/Debug/net8.0/appsettings.json", "{}")],
@@ -201,7 +208,7 @@ test("dotnet test: a pass holds while its inputs and its build are the same", wi
   ] as const) {
     await t.test(name, () => {
       w.wrapped(["--fresh", "a pass to compare with", "dotnet", "test", "T"]);
-      assert.equal(w.lookup("T"), 0, w.last().why ?? "");
+      assert.equal(w.lookup("T"), 0, w.said());
       change();
       assert.equal(w.lookup("T"), 75);
       assert.match(w.why("test", "T"), /T\/(bin|obj)\S* changed/);
@@ -218,7 +225,7 @@ test("dotnet test: a pass holds while its inputs and its build are the same", wi
   await t.test("bin and obj count even when the project calls them outputs", () => {
     const w = fake(t, {}, { outputs: ["**/bin", "**/obj"] });
     assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
-    assert.equal(w.lookup("T"), 0);
+    assert.equal(w.lookup("T"), 0, w.said());
     w.write("T/bin/Debug/net8.0/T.dll", "other");
     assert.equal(w.lookup("T"), 75);
   });
@@ -234,9 +241,9 @@ test("dotnet test: a pass holds while its inputs and its build are the same", wi
       const row = w.pass("T");
       assert.equal(row.reusable, reusable, row.why ?? "");
       if (!reusable) assert.match(row.why ?? "", /^the tests wrote T\/bin\/Debug\/net8\.0\/seen\.log/);
-      assert.equal(w.lookup("T"), reusable ? 0 : 75);
+      assert.equal(w.lookup("T"), reusable ? 0 : 75, w.said());
       w.write("T/bin/Debug/net8.0/seen.log", "another");
-      assert.equal(w.lookup("T"), reusable ? 0 : 75);
+      assert.equal(w.lookup("T"), reusable ? 0 : 75, w.said());
       w.write("T/bin/Debug/net8.0/T.dll", "another");
       assert.equal(w.lookup("T"), 75);
     }
@@ -298,12 +305,12 @@ test("dotnet test: what lies outside the checkout counts or rules out reuse", wi
       [() => writeFileSync(above, "<configuration />"), () => rmSync(above)],
       [() => writeFileSync(metadata, "two"), () => writeFileSync(metadata, "one")],
     ] as const) {
-      assert.equal(w.lookup("T"), 0);
+      assert.equal(w.lookup("T"), 0, w.said());
       set();
       assert.equal(w.lookup("T"), 75, String(set));
       unset();
     }
-    assert.equal(w.lookup("T"), 0);
+    assert.equal(w.lookup("T"), 0, w.said());
   });
   await t.test("the user's secrets and MSBuild extensions count", () => {
     const secret = "<PropertyGroup><UserSecretsId>some-id</UserSecretsId></PropertyGroup>";
@@ -315,7 +322,7 @@ test("dotnet test: what lies outside the checkout counts or rules out reuse", wi
       join(home, "data", "Microsoft", "MSBuild", "Current", "Microsoft.Common.targets", "ImportAfter", "x.targets"),
     ]) {
       w.pass("T");
-      assert.equal(w.lookup("T"), 0, w.last().why ?? "");
+      assert.equal(w.lookup("T"), 0, w.said());
       mkdirSync(join(file, ".."), { recursive: true });
       writeFileSync(file, "one");
       assert.equal(w.lookup("T"), 75, file);
@@ -473,7 +480,7 @@ test("dotnet: what cannot be read gives the exit code and the time only", withFa
 test("dotnet test: a stopped run takes the place of an older pass", withFake, (t) => {
   const w = fake(t);
   w.pass("T");
-  assert.equal(w.lookup("T"), 0);
+  assert.equal(w.lookup("T"), 0, w.said());
   w.tell("scenario", "stop");
   const stopped = w.wrapped(["--fresh", "again", "dotnet", "test", "T"]);
   assert.equal(stopped.signal, "SIGTERM", stopped.err);
@@ -518,7 +525,12 @@ test("the real dotnet test", async (t) => {
   w.bare(["dotnet", "nuget", "list", "source"]);
   const words = ["test", "T", "--disable-build-servers", "-m:1"];
   const run = (...more: string[]) => w.wrapped(["dotnet", ...words, ...more]);
-  const lookup = (...more: string[]) => w.wrapped(["--reuse-only", "dotnet", ...words, ...more]).code;
+  let said = "";
+  const lookup = (...more: string[]) => {
+    const { code, err } = w.wrapped(["--reuse-only", "dotnet", ...words, ...more]);
+    said = err;
+    return code;
+  };
   const last = () => {
     const row = w
       .records()
@@ -544,12 +556,12 @@ test("the real dotnet test", async (t) => {
       ],
     );
     assert.equal(row.reusable, true, row.why ?? "");
-    assert.equal(lookup(), 0);
+    assert.equal(lookup(), 0, said);
   });
   await t.test("the output is the command's own, and a build with nothing to do changes nothing", () => {
     const bare = w.bare(["dotnet", ...words]);
     assert.equal(bare.code, 0, bare.out);
-    assert.equal(lookup(), 0);
+    assert.equal(lookup(), 0, said);
     const wrapped = w.wrapped(["--fresh", "to compare", "dotnet", ...words]);
     const steady = (text: string) =>
       text
