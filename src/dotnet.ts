@@ -17,6 +17,8 @@ export interface Build {
   state: Record<string, string>;
   /** Whether a file is among them. */
   holds: (file: string) => boolean;
+  /** A file in a folder among them that was written at that time or later, or null. */
+  written: (folder: string, since: number) => string | null;
   /** A file of the checkout that MSBuild takes for older than what it built, though it is younger, or null. */
   passedOver: () => string | null;
   faults: string[];
@@ -49,9 +51,10 @@ export function readBuild(command: Command, checkout: Checkout, builds: string[]
 
   /** Every file below a path, by size and times: a changed one has another time of change, whoever changed it. */
   const list = (path: string): string[] => {
-    if (spare.some((output) => within(output, path))) return [];
     const stat = lstatSync(path);
     if (stat.isDirectory()) return names(path).flatMap((name) => list(join(path, name)));
+    // Whatever the config calls it, an assembly is what the tests run.
+    if (!/\.(dll|exe)$/i.test(path) && spare.some((output) => within(output, path))) return [];
     built.push({ path, stat });
     const target = stat.isSymbolicLink() ? readlinkSync(path) : null;
     return [JSON.stringify([show(path), stat.size, stat.mtimeMs, stat.ctimeMs, target])];
@@ -100,6 +103,8 @@ export function readBuild(command: Command, checkout: Checkout, builds: string[]
     if (away !== null) faults.push(`${file} names ${away}, outside the checkout`);
     if (/<(VSTest(Collect|Logger|Blame\w*|Diag|NoBuild)|CollectCoverage)\b[^>]*>\s*(?!false)[^<\s]/i.test(text))
       faults.push(`${file} asks for more than an answer`);
+    if (/\.rsp$/i.test(file) && /^\s*"?[-/]{1,2}(p|property):/im.test(text))
+      faults.push(`${file} sets a property, which a build that is up to date does not see`);
     for (const [, id = ""] of text.matchAll(/<UserSecretsId>([^<]+)</gi)) secrets.push(id.trim());
   }
   for (const name of Object.keys(command.env))
@@ -126,6 +131,8 @@ export function readBuild(command: Command, checkout: Checkout, builds: string[]
   const outside = digest(JSON.stringify([versions, [...settings].sort().map((file) => [file, contentOf(file)])]));
 
   const holds = (file: string) => builds.some((path) => within(path, file));
+  const written = (folder: string, since: number) =>
+    built.find(({ path, stat }) => within(folder, path) && stat.ctimeMs >= since)?.path ?? null;
   const passedOver = () => {
     // MSBuild builds again what has an older time than its source. A file moved into place, or one whose time was put
     // back, keeps an old time, and so the build may be of the file before it.
@@ -148,7 +155,7 @@ export function readBuild(command: Command, checkout: Checkout, builds: string[]
     }
     return null;
   };
-  return { outside, state, holds, passedOver, faults };
+  return { outside, state, holds, written, passedOver, faults };
 }
 
 /** What differs between the build a pass left and the one there is now, or null. What came to it elsewhere says nothing. */

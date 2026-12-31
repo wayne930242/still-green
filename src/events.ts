@@ -42,8 +42,9 @@ export interface FileReport {
   file: string;
   /** The file that stands for it in git, when it is none itself. */
   source?: string;
-  /** The built file it ran from. */
+  /** The built file it ran from, and when its tests began. */
   binary?: string;
+  began?: number;
   project?: string;
   matched?: boolean;
   ok: boolean;

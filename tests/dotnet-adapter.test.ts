@@ -56,24 +56,32 @@ const [, prefix = "theirs"] = /LogFilePrefix=(.*)/.exec(logger ?? "") ?? [];
 const results = has("--results-directory") ? resolve(value("--results-directory")) : join(home, "TestResults");
 const trace = words.map((word) => /EventPipeOutputPath=(.*)$/.exec(word)?.[1]).find(Boolean);
 say(1, "Starting test execution, please wait...");
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+pause(5);
+const start = new Date().toISOString();
+pause(5);
+if (told("writes")) writeFileSync(join(dirname(built), told("writes")), String(process.pid));
 if (told("scenario") === "stop") {
   process.kill(process.ppid, "SIGTERM");
   setTimeout(() => {}, 20_000);
 } else {
   scenarios.forEach((word, i) => {
-    const [, how, name] = /^(?:(lost|cut|blind|dropped):)?(.*)$/.exec(word);
+    const [, how, name] = /^(?:(lost|cut|blind|dropped|odbc):)?(.*)$/.exec(word);
     const file = (ending) => join(process.env.FIXTURES, name + ending);
     if (trace && how !== "blind") {
       // VSTest ends a test process that needs longer than this to end by itself, and by then the trace is not written.
       const patient = Number(process.env.VSTEST_TESTHOST_SHUTDOWN_TIMEOUT ?? 100) > 1000;
       let events = gunzipSync(readFileSync(file(".nettrace.gz")));
       // As if the runtime had had no room for these events: they are gone, but their numbers are missed.
+      const wide = (text) => Buffer.from(text, "utf16le").toString("latin1");
+      const swap = (one, other) => Buffer.from(events.toString("latin1").replaceAll(wide(one), wide(other)), "latin1");
+      if (how === "odbc") events = swap("/System.Threading.dll", "/System.Data.Odbc.dll");
       if (how === "dropped") events = Buffer.from(events.toString("latin1").replace("EventBlock", "StackBlock"), "latin1");
       writeFileSync(trace.replace("{pid}", String(100 + i)), patient ? events : events.subarray(0, -1000));
     }
     say(2, "a word on stderr " + i);
     if (!logger || how === "lost") return;
-    let report = readFileSync(file(".trx"), "utf8").replaceAll("@BIN@", bin);
+    let report = readFileSync(file(".trx"), "utf8").replaceAll("@BIN@", bin).replace(/ start="[^"]*"/, ' start="' + start + '"');
     if (how === "cut") report = report.slice(0, -20);
     const path = join(results, prefix + "_net8.0_2026123119044" + i + ".trx");
     mkdirSync(results, { recursive: true });
@@ -214,6 +222,25 @@ test("dotnet test: a pass holds while its inputs and its build are the same", wi
     w.write("T/bin/Debug/net8.0/T.dll", "other");
     assert.equal(w.lookup("T"), 75);
   });
+  await t.test("a file the tests leave in bin, unless it is an output", () => {
+    const outputs = ["**/bin/**/*.log", "T/bin/Debug"];
+    for (const [config, reusable] of [
+      [{}, false],
+      [{ outputs: outputs.slice(0, 1) }, true],
+      [{ outputs }, true],
+    ] as const) {
+      const w = fake(t, {}, config);
+      w.tell("writes", "seen.log");
+      const row = w.pass("T");
+      assert.equal(row.reusable, reusable, row.why ?? "");
+      if (!reusable) assert.match(row.why ?? "", /^the tests wrote T\/bin\/Debug\/net8\.0\/seen\.log/);
+      assert.equal(w.lookup("T"), reusable ? 0 : 75);
+      w.write("T/bin/Debug/net8.0/seen.log", "another");
+      assert.equal(w.lookup("T"), reusable ? 0 : 75);
+      w.write("T/bin/Debug/net8.0/T.dll", "another");
+      assert.equal(w.lookup("T"), 75);
+    }
+  });
   await t.test("a project in noReuse", () => {
     const w = fake(t, {}, { noReuse: ["T"] });
     assert.match(w.pass("T").why ?? "", /^T\/App\.\w+ is in noReuse/);
@@ -300,6 +327,10 @@ test("dotnet test: what lies outside the checkout counts or rules out reuse", wi
     assert.match(w.pass("T").why ?? "", /package Some floats/);
     assert.equal(w.lookup("T"), 75);
   });
+  await t.test("a property in Directory.Build.rsp", () => {
+    const w = fake(t, { "Directory.Build.rsp": "-p:Some=1" });
+    assert.match(w.pass("T").why ?? "", /Directory\.Build\.rsp sets a property/);
+  });
   await t.test("Directory.Build.props above the checkout", () => {
     const w = fake(t);
     writeFileSync(join(w.cwd, "..", "Directory.Build.props"), "<Project />");
@@ -330,6 +361,7 @@ test("dotnet test: a run that connected is not reused", withFake, async (t) => {
     ["pass+http", /opened a connection/],
     ["blind:pass", /not watched/],
     ["dropped:pass", /lost events/],
+    ["odbc:pass", /loaded System\.Data\.Odbc/],
   ] as const)
     await t.test(scenario, () => {
       const w = fake(t);

@@ -185,12 +185,13 @@ These give only the exit code and time: another SDK than 8, Microsoft.Testing.Pl
 A pass holds as long as both, and the NuGet packages the projects use, are as the run left them.
 So a pass does not answer in another worktree, or after `bin` was deleted: there the tests run once.
 A build of another configuration beside them does no harm.
-A `TestResults` folder that git ignores does need a line in `outputs`.
+A file the tests write into `bin` rules out reuse, since the next run would find it there; name it in `outputs` if no test reads it.
+A `TestResults` folder that git ignores needs a line in `outputs`, too.
 
 **Reuse needs a run** with
 
 - `--no-build` or `--no-restore`, which test what an earlier build left;
-- an MSBuild property other than `Configuration`, since a build that is up to date does not see it;
+- an MSBuild property other than `Configuration`, also in `Directory.Build.rsp`, since a build that is up to date does not see it;
 - a source that came with an older time than the build, such as a file moved into place. MSBuild passes over it; `touch` it;
 - a floating package version, or a project file that names a path outside the checkout;
 - `Directory.Build.props`, `Directory.Build.targets` or `Directory.Packages.props` above the checkout;
@@ -201,14 +202,15 @@ In projects that reuse passes, still-green asks the .NET runtime of the test pro
 A test process always connects once to `dotnet test`. If that one is missing or the file is cut short, the run is not reused.
 So that the file gets its end, VSTest waits up to five seconds for a test process to finish, not a tenth of a second (`VSTEST_TESTHOST_SHUTDOWN_TIMEOUT`).
 The runtime does not see connections that native code makes.
-A run that loads ODBC, OLE DB, Confluent.Kafka, Oracle's unmanaged client or the native gRPC is therefore not reused; another native client stays open, and so does a datagram sent to an address without a name.
+A run that loads one of these is therefore not reused: ODBC, OLE DB, Oracle's unmanaged client, the clients of IBM and SAP, Confluent.Kafka, the native gRPC, LDAP (`System.DirectoryServices`), WinHTTP, LibGit2Sharp and, on Windows, SqlClient.
+Another native client stays open, and so do HTTP/3 and datagrams to an address without a name.
 Name such a project in `noReuse`.
 
 **Output.** VSTest prints where it wrote the report still-green reads (`Results File: …`).
 still-green takes that line out, so stdout passes through it.
 On a terminal it touches nothing, and the line stays.
 
-These stay open: a retry that the test framework does not report, and a source edited while another build was reading it.
+These stay open: a retry that the test framework does not report, a source edited while another build was reading it, and a test that deletes a file in `bin` which its next run needs.
 
 ### Reuse per test file
 

@@ -6,20 +6,21 @@ import { readTrace } from "../nettrace.ts";
 
 /**
  * What the .NET runtime of a test process writes down for us. It has done so by itself since .NET 5, so nothing of
- * ours is loaded into the tests: which sockets connect, which names are looked up, what a database client whose sockets
- * are not .NET's own (SQL Server's on Windows) executes, and how many tests the process ran.
+ * ours is loaded into the tests: which sockets connect, which names are looked up, and how many tests the process ran.
  */
 const providers = [
   "System.Net.Sockets:FFFFFFFFFFFFFFFF:5",
   "System.Net.NameResolution:FFFFFFFFFFFFFFFF:5",
-  "Microsoft.Data.SqlClient.EventSource:1:4",
-  "Microsoft-AdoNet-SystemData:1:4",
   "TestPlatform:FFFFFFFFFFFFFFFF:5",
   // The assemblies a process loads.
   "Microsoft-Windows-DotNETRuntime:8:4",
 ];
 /** Clients that connect through native code, where the runtime sees nothing. */
-const native = /[\\/](System\.Data\.(Odbc|OleDb)|Confluent\.Kafka|Oracle\.DataAccess|Grpc\.Core)\.dll/i;
+const native =
+  /[\\/](System\.Data\.(?:Odbc|OleDb)|System\.DirectoryServices(?:\.\w+)?|System\.Net\.Http\.WinHttpHandler|Oracle\.DataAccess|(?:IBM|Sap)\.Data\.[\w.]+|Confluent\.Kafka|Grpc\.Core|LibGit2Sharp)\.dll/i;
+/** SQL Server's client does so on Windows only. */
+const sqlClient = /[\\/]((?:Microsoft|System)\.Data\.SqlClient)\.dll/i;
+const unseen = process.platform === "win32" ? [native, sqlClient] : [native];
 
 /** Settings for the end of a `dotnet test` command. They reach the test processes only, not the build. */
 export const traceSettings = (folder: string) =>
@@ -126,9 +127,10 @@ function watched(folder: string): { hosts: number; tests: number } | string {
           return "a test looked up the address of a name";
         else if (provider === "System.Net.Sockets" && name === "ConnectStart") connected++;
         else if (provider === "Microsoft-Windows-DotNETRuntime") {
-          const [, client] = native.exec(payload.toString("utf16le")) ?? [];
+          const loaded = payload.toString("utf16le");
+          const client = unseen.map((clients) => clients.exec(loaded)?.[1]).find(Boolean);
           if (client) return `a test loaded ${client}, whose connections cannot be seen`;
-        } else if (/SqlClient|AdoNet/.test(provider) && /^Begin/.test(name)) return "a test asked a database";
+        }
       }
     } catch (error) {
       return `the connections of a test process cannot be told: ${(error as Error).message}`;
@@ -161,17 +163,20 @@ function readTrx(xml: string, report: Report, rows: Map<string, FileReport>, her
   let unit = "";
   let total = 0;
   let outcome = "";
+  let began = Number.NaN;
   // Text and values have their `<` written as `&lt;`, so every `<` begins a tag.
   for (const [, tag = "", words = ""] of xml.matchAll(/<(\w+)((?:\s+[\w:]+="[^"]*")*)\s*\/?>/g)) {
-    if (!/^(UnitTestResult|UnitTest|TestMethod|ResultSummary|Counters)$/.test(tag)) continue;
+    if (!/^(Times|UnitTestResult|UnitTest|TestMethod|ResultSummary|Counters)$/.test(tag)) continue;
     const values: Record<string, string> = {};
     for (const [, name = "", value = ""] of words.matchAll(/([\w:]+)="([^"]*)"/g)) values[name] = plain(value);
-    if (tag === "UnitTestResult") results.push(values);
+    if (tag === "Times") began = Date.parse(values.start ?? "");
+    else if (tag === "UnitTestResult") results.push(values);
     else if (tag === "UnitTest") unit = values.id ?? "";
     else if (tag === "TestMethod") definitions.set(unit, values);
     else if (tag === "ResultSummary") outcome = values.outcome ?? "";
     else total = Number(values.total);
   }
+  if (Number.isNaN(began)) throw new Error("the report has no time");
   for (const { testId = "", testName = "", outcome: result = "", duration, resultType } of results) {
     const { className = "", codeBase: built = "" } = definitions.get(testId) ?? {};
     if (className === "" || built === "") throw new Error("a test has no class");
@@ -183,7 +188,7 @@ function readTrx(xml: string, report: Report, rows: Map<string, FileReport>, her
     const file = join(home?.folder ?? place, type);
     const project = `${basename(codeBase).replace(/\.(dll|exe)$/i, "")} (${basename(place)})`;
     const key = JSON.stringify([project, file]);
-    const row = rows.get(key) ?? { file, project, ok: true, ms: 0, tests: 0, skipped: 0, binary: codeBase };
+    const row = rows.get(key) ?? { file, project, ok: true, ms: 0, tests: 0, skipped: 0, binary: codeBase, began };
     if (home) row.source = home.project;
     rows.set(key, row);
     const skipped = /^(NotExecuted|Inconclusive|Pending)$/.test(result);

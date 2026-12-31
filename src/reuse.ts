@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { isatty } from "node:tty";
 import { fileURLToPath } from "node:url";
 import type { Plan } from "./adapter.ts";
@@ -234,14 +234,19 @@ function refusal(
   // A file that ends itself midway passes like this.
   const silent = report.files.find((file) => file.tests === 0);
   if (silent) return `${show(silent.file)} ran no test`;
-  for (const { file, source, binary } of report.files) {
+  for (const { file, source, binary, began } of report.files) {
     const real = existsSync(file) ? realpathSync.native(file) : file;
     if (inputs?.noReuse.some((path) => [file, real, source ?? file].some((one) => within(path, one))))
       return `${show(file)} is in noReuse`;
     if (tierOf(pathIn(project, file), project.config) === "large") return `${show(file)} is in the large tier`;
     if (!inputs?.has(source ?? file)) return `${show(file)} is neither in git nor an input`;
-    if (binary !== undefined && !(existsSync(binary) && after?.build?.holds(realpathSync.native(binary))))
+    if (binary === undefined) continue;
+    const built = existsSync(binary) ? realpathSync.native(binary) : binary;
+    if (!after?.build?.holds(built))
       return `${show(binary)} does not lie in the bin of its project, or git does not ignore it`;
+    // The next run would begin with this file, and this one did not.
+    const written = after.build.written(dirname(built), began ?? 0);
+    if (written !== null) return `the tests wrote ${show(written)}: name it in outputs if none of them reads it`;
   }
   const [reached] = report.reached;
   if (reached !== undefined) return `${show(reached)} reached another machine`;
