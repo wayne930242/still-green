@@ -73,24 +73,25 @@ export function readBuild(command: Command, checkout: Checkout, builds: string[]
   builds.forEach(visit);
 
   const packages = new Set<string>();
-  const settings = new Set<string>();
   for (const { path } of built) {
     if (basename(path) !== "project.assets.json") continue;
     const about = readAssets(path);
     if (about === null) faults.push(`${show(path)} cannot be read`);
     else {
-      for (const each of about.packages) packages.add(each);
-      for (const each of about.settings) settings.add(each);
+      // NuGet writes the hash of a package beside it, so one of the same version with other content is another one.
+      for (const each of about.packages) packages.add(join(each, ".nupkg.metadata"));
+      for (const each of about.settings) packages.add(each);
       for (const name of about.floating) faults.push(`the version of the package ${name} floats`);
       for (const project of about.projects)
         if (!within(root, project)) faults.push(`the project ${project} lies outside the checkout`);
     }
   }
-  // NuGet writes the hash of a package beside it, so a package of the same version with other content is another one.
-  const contents = [...packages].sort().map((path) => [path, contentOf(join(path, ".nupkg.metadata"))]);
+  // The first run has no such list before it, so these count with the build and not in the key.
+  const contents = [...packages].sort().map((path) => [path, contentOf(path)]);
   if (contents.length > 0) state.packages = digest(JSON.stringify(contents)).slice(0, 12);
 
   const files = [...checkout.files.keys()].filter((file) => /\.(\w+proj|props|targets|slnx?|rsp)$/i.test(file));
+  const settings = new Set<string>();
   const secrets: string[] = [];
   const homes = files.filter((file) => /proj$/i.test(file)).map((file) => dirname(join(root, file)));
   for (const file of files) {
@@ -147,7 +148,7 @@ export function rebuilt(before: Record<string, string> | undefined, now: Record<
   if (before === undefined) return "its build is not known";
   const changed = Object.keys(before).find((folder) => before[folder] !== now[folder]);
   if (changed === undefined) return null;
-  return changed === "packages" ? "the NuGet packages changed" : `${changed} changed`;
+  return changed === "packages" ? "the NuGet packages or settings changed" : `${changed} changed`;
 }
 
 const posixDirname = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ".");
@@ -226,19 +227,28 @@ function leading(text: string, folder: string, homes: string[], root: string): s
   return null;
 }
 
-/** NuGet's settings of the user and the machine. */
+/** NuGet's settings of the user and the machine, and the files MSBuild adds to every project of the user. */
 function ofUser(env: NodeJS.ProcessEnv): string[] {
   const windows = process.platform === "win32";
+  const data = windows
+    ? [env.LOCALAPPDATA ?? ""]
+    : [env.XDG_DATA_HOME ?? "", join(homedir(), ".local", "share"), join(homedir(), "Library", "Application Support")];
+  const extensions = data
+    .filter(Boolean)
+    .map((folder) => join(folder, "Microsoft", "MSBuild"))
+    .flatMap((folder) => (existsSync(folder) ? readdirSync(folder, { recursive: true, withFileTypes: true }) : []))
+    .flatMap((entry) => (entry.isFile() ? [join(entry.parentPath, entry.name)] : []));
   const folders = windows
     ? [join(env.APPDATA ?? "", "NuGet"), join(env["ProgramFiles(x86)"] ?? "", "NuGet", "Config")]
     : [
         ...[join(homedir(), ".nuget", "NuGet"), join(homedir(), ".config", "NuGet")],
         ...["/etc/opt/NuGet/Config", "/Library/Application Support/NuGet/Config"],
       ];
-  return folders
+  const nuget = folders
     .flatMap((folder) => [folder, join(folder, "config")])
     .flatMap((folder) => names(folder).map((name) => join(folder, name)))
     .filter((file) => /\.config$/i.test(file) && !isFolder(file));
+  return [...nuget, ...extensions];
 }
 
 /** What `dotnet user-secrets` keeps for a project. */

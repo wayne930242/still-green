@@ -178,11 +178,12 @@ A record names a test class like a file in its project's folder, such as `tests/
 
 These give only the exit code and time: another SDK than 8, Microsoft.Testing.Platform, `dotnet vstest`, `dotnet run`, a built `.dll` or `.exe`, a folder with several projects or solutions, runsettings with loggers or data collectors, `--collect` and `--blame` without `--logger trx`, and options still-green cannot read.
 
-**What counts beside the usual inputs:** the SDK that `global.json` selects, the installed runtimes, `NuGet.config` and `.editorconfig` above the checkout, NuGet's settings of the user and the machine, and the user secrets of the projects.
+**What counts beside the usual inputs:** the SDK that `global.json` selects, the installed runtimes, `NuGet.config` and `.editorconfig` above the checkout, NuGet's settings of the user and the machine, MSBuild's extensions of the user, and the user secrets of the projects.
 
 **`bin` and `obj`** need no line in `still-green.json`.
 A pass holds as long as both, and the NuGet packages the projects use, are as the run left them.
 A build of another configuration beside them does no harm.
+A `TestResults` folder that git ignores does need a line in `outputs`.
 So a pass does not answer in another worktree, or after `bin` was deleted: there the tests run once.
 
 **Reuse needs a run** with

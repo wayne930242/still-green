@@ -64,15 +64,14 @@ if (told("scenario") === "stop") {
     const [, how, name] = /^(?:(lost|cut|blind):)?(.*)$/.exec(word);
     const file = (ending) => join(process.env.FIXTURES, name + ending);
     if (trace && how !== "blind") writeFileSync(trace.replace("{pid}", String(100 + i)), gunzipSync(readFileSync(file(".nettrace.gz"))));
+    say(2, "a word on stderr " + i);
     if (!logger || how === "lost") return;
     let report = readFileSync(file(".trx"), "utf8").replaceAll("@BIN@", bin);
     if (how === "cut") report = report.slice(0, -20);
     const path = join(results, prefix + "_net8.0_2026123119044" + i + ".trx");
     mkdirSync(results, { recursive: true });
     writeFileSync(path, report);
-    say(2, "a word on stderr " + i);
     say(1, "Results File: " + path);
-    say(1, "");
   });
   say(1, "Total of " + scenarios.length);
   process.exitCode = scenarios.some((word) => /red|crash/.test(word)) ? 1 : 0;
@@ -201,6 +200,17 @@ test("dotnet test: a pass holds while its inputs and its build are the same", wi
     assert.equal(w.lookup("T", "--filter", "App"), 75);
     assert.match(w.why("test", "T", "--filter", "App"), /failed .* on the same inputs/);
   });
+  await t.test("bin and obj count even when the project calls them outputs", () => {
+    const w = fake(t, {}, { outputs: ["**/bin", "**/obj"] });
+    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
+    assert.equal(w.lookup("T"), 0);
+    w.write("T/bin/Debug/net8.0/T.dll", "other");
+    assert.equal(w.lookup("T"), 75);
+  });
+  await t.test("a project in noReuse", () => {
+    const w = fake(t, {}, { noReuse: ["T"] });
+    assert.match(w.pass("T").why ?? "", /^T\/App\.\w+ is in noReuse/);
+  });
 });
 
 test("dotnet test: old binaries prove nothing about new sources", withFake, async (t) => {
@@ -235,7 +245,10 @@ test("dotnet test: what lies outside the checkout counts or rules out reuse", wi
     JSON.stringify({
       libraries: { "Some/1.0.0": { type: "package", path: "some/1.0.0" } },
       packageFolders: { [path]: {} },
-      project: { frameworks: { "net8.0": { dependencies: { Some: { version } } } } },
+      project: {
+        restore: { configFilePaths: [join(path, "NuGet.config")] },
+        frameworks: { "net8.0": { dependencies: { Some: { version } } } },
+      },
     });
   await t.test("SDK, runtime, settings above the checkout and packages count", () => {
     const w = fake(t);
@@ -257,6 +270,22 @@ test("dotnet test: what lies outside the checkout counts or rules out reuse", wi
       unset();
     }
     assert.equal(w.lookup("T"), 0);
+  });
+  await t.test("the user's secrets and MSBuild extensions count", () => {
+    const secret = "<PropertyGroup><UserSecretsId>some-id</UserSecretsId></PropertyGroup>";
+    const w = fake(t, { "T/T.csproj": project(secret) });
+    const home = join(w.temp, "home");
+    Object.assign(w.env, { HOME: home, XDG_DATA_HOME: join(home, "data") });
+    for (const file of [
+      join(home, ".microsoft", "usersecrets", "some-id", "secrets.json"),
+      join(home, "data", "Microsoft", "MSBuild", "Current", "Microsoft.Common.targets", "ImportAfter", "x.targets"),
+    ]) {
+      w.pass("T");
+      assert.equal(w.lookup("T"), 0, w.last().why ?? "");
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, "one");
+      assert.equal(w.lookup("T"), 75, file);
+    }
   });
   await t.test("a floating version", () => {
     const w = fake(t);
@@ -445,6 +474,8 @@ test("the real dotnet test", async (t) => {
     t.skip("no .NET SDK 8 here, so nothing of this ran against the real dotnet");
     return;
   }
+  // On a new machine NuGet writes its settings for the user at the first question.
+  w.bare(["dotnet", "nuget", "list", "source"]);
   const words = ["test", "T", "--disable-build-servers", "-m:1"];
   const run = (...more: string[]) => w.wrapped(["dotnet", ...words, ...more]);
   const lookup = (...more: string[]) => w.wrapped(["--reuse-only", "dotnet", ...words, ...more]).code;
