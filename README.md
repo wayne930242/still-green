@@ -202,7 +202,6 @@ Tests of other frameworks may leave files there, so still-green's report goes th
 - a source, a declared input or a submodule's file that came with an older time than the build, such as a file moved into place. MSBuild passes over it; `touch` it;
 - a floating package version;
 - a project, props or targets file that names a path outside the checkout, or one still-green cannot follow: `..` behind a property, a variable of the environment, a search above the file (`GetPathOfFileAbove`) that finds nothing in the checkout, or an import of another kind of file;
-- a `bin` and `obj` copied from another checkout, which MSBuild takes for up to date: delete both. The path the compiler writes into an assembly tells, so one built with `ContinuousIntegrationBuild`, which hides it, is not reused either;
 - a reference to what another build made: a `HintPath` into a `bin` or `obj`, or `BuildProjectReferences` set to false;
 - `--arch` or `--runtime` for another kind of machine;
 - `Directory.Build.props`, `Directory.Build.targets` or `Directory.Packages.props` above the checkout;

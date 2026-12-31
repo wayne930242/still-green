@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, type Stats } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { Command } from "./child.ts";
@@ -21,8 +21,6 @@ export interface Build {
   holds: (file: string) => boolean;
   /** A file in a `bin` that the tests wrote and not the build, or null. */
   written: (tests: Tested[]) => string | null;
-  /** An assembly of the checkout's own beside the tests that was not built where its project lies, or null. */
-  elsewhere: (tests: Tested[]) => string | null;
   /** A file of the checkout that MSBuild takes for older than what it built, though it is younger, or null. */
   passedOver: () => string | null;
   faults: string[];
@@ -163,26 +161,6 @@ export function readBuild(command: Command, checkout: Checkout, { builds, spare,
     });
     return late?.path ?? null;
   };
-  const elsewhere = (tests: Tested[]) => {
-    // By name, the projects that build it.
-    const own = new Map<string, string[]>();
-    for (const { path } of built) {
-      if (!/(^|\/)obj\/(?!(.*\/)?ref(int)?\/).*(?<!\.resources)\.dll$/i.test(show(path))) continue;
-      const home = projectFolder(path);
-      if (home !== null) own.set(basename(path), [...(own.get(basename(path)) ?? []), home.folder]);
-    }
-    for (const folder of new Set(tests.map((test) => test.folder))) {
-      for (const name of names(folder)) {
-        const homes = own.get(name);
-        if (homes === undefined) continue;
-        const symbols = symbolsOf(join(folder, name));
-        const from = symbols !== null && isAbsolute(symbols) ? dirname(symbols) : null;
-        const place = from !== null && existsSync(from) ? realpathSync.native(from) : from;
-        if (place === null || !homes.some((home) => within(home, place))) return show(join(folder, name));
-      }
-    }
-    return null;
-  };
   const passedOver = () => {
     // MSBuild builds again what has an older time than its source. A file moved into place, or one whose time was put
     // back, keeps an old time, and so the build may be of the file before it.
@@ -207,7 +185,7 @@ export function readBuild(command: Command, checkout: Checkout, { builds, spare,
     }
     return null;
   };
-  return { outside, state, holds, written, elsewhere, passedOver, faults };
+  return { outside, state, holds, written, passedOver, faults };
 }
 
 /** What differs between the build a pass left and the one there is now, or null. What came to it elsewhere says nothing. */
@@ -216,17 +194,6 @@ export function rebuilt(before: Record<string, string> | undefined, now: Record<
   const changed = Object.keys(before).find((folder) => before[folder] !== now[folder]);
   if (changed === undefined) return null;
   return changed === "packages" ? "the NuGet packages or settings changed" : `${changed} changed`;
-}
-
-/** Where the build of an assembly put its symbols. The compiler writes the full path into the assembly itself. */
-function symbolsOf(assembly: string): string | null {
-  const bytes = readFileSync(assembly);
-  for (let at = bytes.indexOf("RSDS"); at >= 0; at = bytes.indexOf("RSDS", at + 4)) {
-    // The id of the build and its age stand between the two.
-    const path = bytes.toString("utf8", at + 24, bytes.indexOf(0, at + 24));
-    if (/\.pdb$/i.test(path)) return path;
-  }
-  return null;
 }
 
 const isFolder = (path: string) => lstatSync(path).isDirectory();

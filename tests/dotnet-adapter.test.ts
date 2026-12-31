@@ -299,7 +299,7 @@ test("dotnet test: a pass holds while its inputs and its build are the same", wi
   const built = join(w.cwd, "T", "bin", "Debug", "net8.0");
   await t.test("the build of another configuration beside it says nothing", () => {
     w.write("T/bin/Release/net8.0/T.dll", "x");
-    w.write("T/obj/Release/net8.0/T.pdb", "x");
+    w.write("T/obj/Release/net8.0/T.dll", "x");
     assert.equal(w.lookup("T"), 0, w.said());
   });
   for (const [name, change] of [
@@ -406,20 +406,6 @@ test("dotnet test: old binaries prove nothing about new sources", withFake, asyn
     const now = new Date();
     utimesSync(file, now, now);
     assert.equal(w.run("T").code, 1);
-  });
-  await t.test("a build copied from another checkout, which MSBuild takes for up to date", () => {
-    const w = fake(t);
-    // As the compiler writes it into an assembly; that of the stand-in is the source.
-    const from = (folder: string) =>
-      `// RSDS${"-".repeat(20)}${join(folder, "T", "obj", "Debug", "net8.0", "T.pdb")}\0`;
-    w.write("T/obj/Debug/net8.0/T.dll", "x");
-    w.write("T/Tests.cs", from(w.cwd));
-    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
-    for (const text of [from(w.temp), "// nothing about its place"]) {
-      w.write("T/Tests.cs", text);
-      assert.match(w.pass("T").why ?? "", /^T\/bin\/Debug\/net8\.0\/T\.dll was built in another place/);
-      assert.equal(w.lookup("T"), 75);
-    }
   });
   await t.test("a declared input that came with an old time", () => {
     const w = fake(t, { ".gitignore": `${ignore}gen/\n`, "T/gen/Client.cs": "// one" }, { inputs: ["T/gen"] });

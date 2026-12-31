@@ -260,9 +260,6 @@ function refusal(
   const passedOver = after.build?.passedOver() ?? null;
   if (passedOver !== null)
     return `${passedOver} came with a time older than the build, which may have passed over it: touch it`;
-  const elsewhere = after.build?.elsewhere(tests) ?? null;
-  if (elsewhere !== null)
-    return `${elsewhere} was built in another place, or does not tell: delete the bin and obj of its project`;
   if (after.hash !== inputs.hash) return `${differences(inputs.parts, after.parts)} during the run`;
   // An edit that was put back leaves the hash as it was, and yet a test may have read it.
   const touched = after.touched(at.getTime());
