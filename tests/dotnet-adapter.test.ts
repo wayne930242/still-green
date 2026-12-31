@@ -12,11 +12,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { arch } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { strays } from "../src/msbuild.ts";
 import { variable } from "../src/which.ts";
 import { node, repo } from "./repo.ts";
-import { posix } from "./world.ts";
+import { posix, world } from "./world.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures", "dotnet");
 const ignore = "bin/\nobj/\n";
@@ -497,7 +498,7 @@ test("dotnet test: what lies outside the checkout counts or rules out reuse", wi
   await t.test("a property in Directory.Build.rsp", () => {
     const w = fake(t, { "Directory.Build.rsp": "# none here: -p:Other=1\n-nologo -p:Some=1" });
     assert.match(w.pass("T").why ?? "", /Directory\.Build\.rsp sets -p:Some$/);
-    w.write("Directory.Build.rsp", "-nologo -m:1\n");
+    w.write("Directory.Build.rsp", "-nologo -m:1\n-v:m -verbosity:minimal -ds /detailedSummary\n");
     assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
   });
   await t.test("the runtime of another machine", () => {
@@ -523,6 +524,11 @@ test("dotnet test: what lies outside the checkout counts or rules out reuse", wi
     ["a path from an unknown folder", hint("$(SolutionDir)..\\shared\\Foo.dll"), /may lie outside the checkout/],
     ["a path from the environment", hint("$(SharedLibs)\\Foo.dll"), /takes SharedLibs from the environment/],
     ["a part of a variable", hint("$(SharedLibs.TrimEnd('/'))/Foo.dll"), /takes SharedLibs from the environment/],
+    [
+      "a folder of the user",
+      `\n${hint("$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/Foo.dll")}`,
+      /^T\/T\.csproj uses .*GetFolderPath.*, which still-green cannot follow \(line 9\)$/,
+    ],
     ["a binary of another build", hint("..\\Lib\\bin\\Debug\\net8.0\\Lib.dll"), /which another build made/],
     ["a command", `<Target Name="X"><Exec Command="cp ../../shared/Foo.dll ." /></Target>`, /outside the checkout/],
     ["a file of another kind", `<Import Project="more.xml" />`, /takes in more\.xml, which still-green does not read/],
@@ -569,13 +575,214 @@ const hint = (path: string) =>
   `<ItemGroup><Reference Include="Foo"><HintPath>${path}</HintPath></Reference></ItemGroup>`;
 
 /** A folder beside the checkout. */
-function shared(w: ReturnType<typeof fake>) {
+function shared(w: { cwd: string }) {
   const folder = join(w.cwd, "..", "shared");
   mkdirSync(folder);
   writeFileSync(join(folder, "Foo.dll"), "x");
   writeFileSync(join(folder, "common.props"), "<Project />");
   return folder;
 }
+
+/** What stands in a project file, and why it needs a run, or null. `@` stands for the folder beside the checkout. */
+const forms: [string, RegExp | null][] = [
+  // Functions that find a place still-green does not know.
+  [hint("$([System.Environment]::GetFolderPath(SpecialFolder.UserProfile))/shared/Foo.dll"), /GetFolderPath.* follow/],
+  [hint("$([System.IO.Directory]::GetParent($(MSBuildProjectDirectory)).Parent.FullName)/shared/Foo.dll"), /GetParent/],
+  [hint("$([System.IO.Path]::GetTempPath())shared/Foo.dll"), /GetTempPath/],
+  [hint("$([MSBuild]::GetProgramFiles32())/shared/Foo.dll"), /GetProgramFiles32/],
+  [hint("$([Some.Thing]::Elsewhere())/Foo.dll"), /Elsewhere/],
+  [hint("$([System.IO.Path]::Combine($([System.IO.Path]::GetTempPath()), 'Foo.dll'))"), /GetTempPath/],
+  [hint("$([System.IO.File]::ReadAllText('where.txt').Trim())/Foo.dll"), /ReadAllText/],
+  [hint("$(MSBuildProjectDirectory.Substring(0, 5))/shared/Foo.dll"), /Substring.* follow/],
+  [hint("$(RepoRoot.Replace('/repo', '/shared'))/Foo.dll"), /Replace.* follow/],
+  [hint("$([System.String]::Copy('$(MSBuildProjectDirectory)').Substring(0, 5))/shared/Foo.dll"), /follow/],
+  [hint("$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', '..', 'shared', 'Foo.dll'))"), /outside/],
+  [hint("$([System.IO.Path]::GetFullPath('../shared/Foo.dll', '$(MSBuildProjectDirectory)/..'))"), /outside/],
+  [hint("$([System.IO.Path]::Combine('$(RepoRoot)', '..', 'shared', 'Foo.dll'))"), /may lie outside/],
+  [hint("$([MSBuild]::NormalizeDirectory('..'))../shared/Foo.dll"), /outside/],
+  [hint("$([System.String]::Concat('.', './', '../shared/Foo.dll'))"), /may lie outside/],
+  [hint("$([System.String]::Copy('@/Foo.dll'))"), /outside/],
+  [hint("..$([System.IO.Path]::DirectorySeparatorChar)../shared/Foo.dll"), /outside/],
+  [hint("..$(Slash)../shared/Foo.dll"), /may lie outside/],
+  [hint("%2E%2E/%2E%2E/shared/Foo.dll"), /outside/],
+  [
+    hint("$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory), None.sln))/Foo.dll"),
+    /not in the checkout/,
+  ],
+  [
+    hint("$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory), All.sln))/../shared/Foo.dll"),
+    /may lie/,
+  ],
+  [`<MSBuild Projects="a.proj" Properties="Shared=..\\..\\shared" />`, /outside/],
+  [`<PropertyGroup Condition="Exists('$([System.IO.Path]::GetTempPath())x')" />`, /GetTempPath/],
+  ["<Version>$([System.IO.File]::ReadAllText('@/Foo.dll'))</Version>", /outside/],
+  ["<Version>$([System.IO.File]::ReadAllText($([System.IO.Path]::GetTempPath())))</Version>", /GetTempPath/],
+  ["<Version>1.$([System.Environment]::GetEnvironmentVariable('BUILD'))</Version>", /setting of the machine/],
+  // Commands.
+  [`<Exec Command="cp $HOME/shared/Foo.dll ." />`, /\$HOME.* only the shell/],
+  [`<Exec Command="cp \${HOME}/shared/Foo.dll ." />`, /only the shell/],
+  [`<Exec Command="cp ~/shared/Foo.dll ." />`, /only the shell/],
+  [`<Exec Command="copy %USERPROFILE%\\shared\\Foo.dll ." />`, /only the shell/],
+  [`<Exec Command="copy %25USERPROFILE%25\\shared\\Foo.dll ." />`, /only the shell/],
+  ["<PostBuildEvent>cp ../../shared/Foo.dll .</PostBuildEvent>", /outside/],
+  ["<PreBuildEvent>echo x\n cp ~/shared/Foo.dll .</PreBuildEvent>", /only the shell/],
+  [`<Exec Command="cc -I../../shared a.c" />`, /outside/],
+  [`<Exec Command="cat &lt;../../shared/Foo.dll &gt;x" />`, /outside/],
+  [`<Exec Command="cp @/Foo.dll ." />`, /outside/],
+  [`<Exec Command="cd .. &amp;&amp; cp ../shared/Foo.dll ." />`, /outside/],
+  [`<Exec Command="(cd ../build/deep &amp;&amp; ls); cp ../../shared/Foo.dll ." />`, /outside/],
+  [`<Exec Command="cp ../../none/Foo.dll ." />`, /outside/],
+  [`<Exec WorkingDirectory=".." Command="cp ../shared/Foo.dll ." />`, /outside/],
+  [`<Fetch>cp ../../shared/Foo.dll .</Fetch><Exec Command="$(Fetch)" />`, /outside/],
+  // The repository's own folder, and what names no place.
+  ["<RepoRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</RepoRoot>", null],
+  ["<RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</RepoRoot>", null],
+  ["<RepoRoot>$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory), All.sln))</RepoRoot>", null],
+  [`<RepoRoot>$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', "All.sln"))/</RepoRoot>`, null],
+  ["<Out>$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::Combine('$(RepoRoot)', 'build'))))</Out>", null],
+  ["<Out>$(MSBuildProjectDirectory.Replace('\\', '/').TrimEnd('/'))/build</Out>", null],
+  ["<Out>build/$(TargetFramework.Substring(3))/$(Version.Split('-')[0])</Out>", null],
+  ["<Out>build/$([System.IO.Path]::GetFileName('$(MSBuildProjectDirectory)').Replace('.', '_'))</Out>", null],
+  ["<Stamp>$([System.DateTime]::UtcNow.ToString('yyyyMMdd'))-$([System.Guid]::NewGuid())</Stamp>", null],
+  ["<Count>$([MSBuild]::Add($([System.Math]::Max(1, 2)), 3))</Count>", null],
+  ["<Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../version.txt').Trim())</Version>", null],
+  ["<Version>1.0.$([Some.Clock]::Days())</Version>", null],
+  [`<Message Text="$([System.IO.Path]::GetTempPath()) of $(HOME)" />`, null],
+  [`<PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Linux')) And Exists('../version.txt')" />`, null],
+  [`<PropertyGroup Condition="$(MSBuildProjectDirectory.Contains('Tests')) Or '$(A)' == ''" />`, null],
+  [`<Exec Command="git describe > /dev/null" />`, null],
+  [`<Exec Command="git describe 2>NUL" />`, null],
+  [`<Exec Command="/bin/sh build/x.sh" />`, null],
+  [`<Exec Command="git --version &amp;&amp; /usr/bin/env node ../build/x.js --out=$(OutDir)" />`, null],
+  [`<Exec Command="cd ../build &amp;&amp; node x.js" />`, null],
+  [`<Exec Command="node &quot;$(MSBuildThisFileDirectory)../build/x.js&quot; @(Compile->'%(Identity)', ' ')" />`, null],
+  ["<PostBuildEvent>node $(ProjectDir)../build/x.js $(TargetPath)</PostBuildEvent>", null],
+];
+
+/** Ordinary files, by what they are for. */
+const shapes: [string, string, string, RegExp | null][] = [
+  [
+    "a tool that every project runs from its own folder",
+    "Directory.Build.targets",
+    `<Target Name="Notice" AfterTargets="Build"><Exec Command="node ../build/x.js" /></Target>`,
+    null,
+  ],
+  [
+    "central package versions",
+    "Directory.Packages.props",
+    `<PropertyGroup>
+      <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+      <TestVersion Condition="'$(TestVersion)' == ''">17.8.0</TestVersion>
+    </PropertyGroup>
+    <ItemGroup><PackageVersion Include="Microsoft.NET.Test.Sdk" Version="$(TestVersion)" /></ItemGroup>`,
+    null,
+  ],
+  [
+    "shared settings",
+    "Directory.Build.props",
+    `<PropertyGroup>
+      <RepositoryRoot>$(MSBuildThisFileDirectory)</RepositoryRoot>
+      <Nullable>enable</Nullable>
+      <IsTests>$(MSBuildProjectName.EndsWith('.Tests'))</IsTests>
+      <NoWarn>$(NoWarn);CS1591</NoWarn>
+    </PropertyGroup>
+    <ItemGroup Condition="$(IsTests)"><Using Include="Xunit" /></ItemGroup>`,
+    null,
+  ],
+  [
+    "settings that take in those above",
+    "T/Directory.Build.props",
+    `<Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+    <PropertyGroup><IsPackable>false</IsPackable></PropertyGroup>`,
+    null,
+  ],
+  [
+    "output in one folder",
+    "Directory.Build.targets",
+    `<PropertyGroup>
+      <PackageOutputPath>$([System.IO.Path]::Combine('$(RepositoryRoot)', 'artifacts', '$(Configuration)'))</PackageOutputPath>
+    </PropertyGroup>`,
+    null,
+  ],
+  [
+    "linked files",
+    "T/T.csproj",
+    `<ItemGroup>
+      <Compile Include="..\\build\\**\\*.cs" Link="Shared\\%(RecursiveDir)%(Filename)%(Extension)" />
+      <None Include="..\\version.txt" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>`,
+    null,
+  ],
+  [
+    "a commit in the version",
+    "Directory.Build.targets",
+    `<Target Name="Commit" BeforeTargets="GetAssemblyVersion">
+      <Exec Command="git rev-parse --short HEAD 2>/dev/null" ConsoleToMSBuild="true" StandardOutputImportance="low">
+        <Output TaskParameter="ConsoleOutput" PropertyName="SourceRevisionId" />
+      </Exec>
+    </Target>`,
+    null,
+  ],
+  [
+    "a generator in the repository",
+    "T/T.csproj",
+    `<Target Name="Generate" BeforeTargets="CoreCompile" Inputs="..\\build\\names.txt" Outputs="$(IntermediateOutputPath)Names.g.cs">
+      <Exec Command="node &quot;$(MSBuildThisFileDirectory)..\\build\\x.js&quot; &quot;$(IntermediateOutputPath)Names.g.cs&quot;" />
+      <ItemGroup><Compile Include="$(IntermediateOutputPath)Names.g.cs" /></ItemGroup>
+    </Target>`,
+    null,
+  ],
+  [
+    "a project for several frameworks and systems",
+    "T/T.csproj",
+    `<PropertyGroup>
+      <TargetFrameworks>net8.0;netstandard2.0</TargetFrameworks>
+      <Modern>$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))</Modern>
+    </PropertyGroup>
+    <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))"><Compile Remove="Unix/**" /></ItemGroup>`,
+    null,
+  ],
+  [
+    "a library of a neighbour",
+    "T/T.csproj",
+    `<ItemGroup>
+      <Reference Include="Foo"><HintPath>..\\..\\shared\\Foo.dll</HintPath></Reference>
+    </ItemGroup>`,
+    /^names .*shared\/Foo\.dll, outside the checkout \(line 3\)$/,
+  ],
+  [
+    "a certificate of the user",
+    "T/T.csproj",
+    `<!-- For the
+      browser. -->
+    <Target Name="Trust" AfterTargets="Build"><Exec Command="cp ~/.certs/dev.pem $(OutDir)" /></Target>`,
+    /^names ~\/\.certs\/dev\.pem in a command.* \(line 4\)$/,
+  ],
+];
+
+test("dotnet test: which values of a project file need a run", async (t) => {
+  const w = world(t);
+  const beside = shared({ cwd: w.cwd }).replaceAll("\\", "/");
+  for (const name of ["All.sln", "version.txt", "Directory.Build.props", "T/T.csproj", "build/deep/x.txt"])
+    w.write(name, "x");
+  const look = (file: string, text: string) => {
+    const path = join(w.cwd, file);
+    const homes = /proj$|\.sln$/.test(file) ? [] : [join(w.cwd, "T")];
+    return strays(path, text, { folder: dirname(path), homes, root: w.cwd }, {});
+  };
+  const same = (seen: string | null, wanted: RegExp | null) =>
+    wanted === null ? assert.equal(seen, null) : assert.match(seen ?? "nothing", wanted);
+  for (const [form, wanted] of forms)
+    await t.test(form, () => {
+      const text = form.replace("@/", `${beside}/`);
+      same(look("T/T.csproj", `<Project>\n${text}</Project>`), wanted);
+    });
+  for (const [name, file, text, wanted] of shapes)
+    await t.test(name, () => same(look(file, `<Project>\n${text}\n</Project>`), wanted));
+  for (const [file, text] of Object.entries(large)) w.write(file, text);
+  for (const [file, text] of Object.entries(large))
+    if (/\.(csproj|props|targets|sln)$/.test(file)) await t.test(`large: ${file}`, () => same(look(file, text), null));
+});
 
 test("dotnet test: a solution of many projects, with rules of its own, keeps its reuse", withFake, async (t) => {
   const w = fake(t, large);
@@ -676,6 +883,18 @@ test("dotnet test: reports and collectors the caller asked for", withFake, async
     w.tell("attaches", "yes");
     assert.equal(w.wrapped(["--fresh", "to attach", "dotnet", "test", "T"]).code, 0);
     assert.deepEqual(Object.keys(w.bytes(results)), [join(results, "attached.txt")]);
+  });
+  await t.test("a folder for our report alone, which comes and goes, says nothing", () => {
+    const nunit = project(`<ItemGroup><PackageReference Include="NUnit" Version="4.2.2" /></ItemGroup>`);
+    const w = fake(t, { "T/T.csproj": nunit });
+    w.pass("T");
+    w.write("T/Tests.cs", "// other");
+    assert.equal(w.pass("T").reusable, true, w.last().why ?? "");
+    assert.equal(w.lookup("T"), 0, w.said());
+    // What the tests leave there is a file nobody declared.
+    w.tell("attaches", "yes");
+    assert.equal(w.wrapped(["--fresh", "to attach", "dotnet", "test", "T"]).code, 0);
+    assert.equal(w.last().reusable, false);
   });
   await t.test("a logger for people changes nothing", () => {
     assert.equal(w.pass("T", "--logger", "console;verbosity=detailed").reusable, true, w.last().why ?? "");

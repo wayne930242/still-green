@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import type { Command } from "./child.ts";
 import type { Ignored } from "./ignored.ts";
-import { harmless, strays, withoutComments } from "./msbuild.ts";
+import { harmless, quiet, strays, withoutComments } from "./msbuild.ts";
 import { type Checkout, within } from "./tree.ts";
 
 /** What decides how .NET tests end beside the files of the checkout. */
@@ -114,7 +114,7 @@ export function readBuild(command: Command, checkout: Checkout, { builds, spare,
       // Of these MSBuild takes words that nobody typed. A build that is up to date does not see a property among them.
       if (!/^(Directory\.Build|MSBuild)\.rsp$/i.test(basename(file))) continue;
       const words = text.replace(/^\s*#.*$/gm, "").split(/\s+/);
-      const word = words.find((each) => each !== "" && !harmless.test(each));
+      const word = words.find((each) => each !== "" && !harmless.test(each) && !quiet.test(each));
       if (word !== undefined) faults.push(`${file} sets ${word.split("=", 1)[0]}`);
       continue;
     }

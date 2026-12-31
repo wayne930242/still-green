@@ -61,6 +61,8 @@ export interface Report {
   refusal?: string;
   /** Files seen reaching another machine. */
   reached: string[];
+  /** Folders in which still-green itself made a folder and took it out again. */
+  tidied?: string[];
   /** The runner reported to its end. */
   complete: boolean;
   emptySelection?: boolean;

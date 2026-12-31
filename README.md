@@ -192,16 +192,20 @@ A pass holds as long as both, and the NuGet packages the projects use, are as th
 So a pass does not answer in another worktree, or after `bin` was deleted: there the tests run once.
 A build of another configuration beside them does no harm.
 A file the tests write into the `bin` of any project rules out reuse, since the next run would find it there; name it in `outputs` if no test reads it.
-A `TestResults` folder needs a line in `outputs`, such as `**/TestResults`, unless the only framework is xunit 2.
-Tests of other frameworks may leave files there, so still-green's report goes there too, and is taken out again.
+A `TestResults` folder with files in it needs a line in `outputs`, such as `**/TestResults`.
+Unless the only framework is xunit 2, tests may leave files there, so still-green's report goes there too.
+It is taken out again, and so is the folder when still-green made it and nothing else is in it.
 
 **Reuse needs a run** with
 
 - `--no-build` or `--no-restore`, which test what an earlier build left;
-- an MSBuild property other than `Configuration`, also in `Directory.Build.rsp`, since a build that is up to date does not see it;
+- an MSBuild property other than `Configuration`, since a build that is up to date does not see it;
+- a word in `Directory.Build.rsp` or `MSBuild.rsp` that says more than how MSBuild prints and how many processes it uses;
 - a source, a declared input or a submodule's file that came with an older time than the build, such as a file moved into place. MSBuild passes over it; `touch` it;
 - a floating package version;
 - a project, props or targets file that names a path outside the checkout, or one still-green cannot follow: `..` behind a property, a variable of the environment, a search above the file (`GetPathOfFileAbove`) that finds nothing in the checkout, or an import of another kind of file;
+- a property function still-green does not know, such as `GetFolderPath` or `GetParent`, or one that cuts a part out of a folder's path. It knows those that join paths, search above the file, or give a text, a number, a time or an answer. In a version or a description others do no harm, unless they ask for files or the environment, and what a build only prints does not count;
+- a command (`Exec`, `PreBuildEvent`, `PostBuildEvent`) with a word that leads out of the checkout, `~`, or a variable of the shell (`$NAME`, `%NAME%`). `/dev/null` and a program in `/bin` or `/usr/bin` that begins a command are fine;
 - a reference to what another build made: a `HintPath` into a `bin` or `obj`, or `BuildProjectReferences` set to false;
 - `--arch` or `--runtime` for another kind of machine;
 - `Directory.Build.props`, `Directory.Build.targets` or `Directory.Packages.props` above the checkout;
@@ -224,6 +228,8 @@ These stay open:
 
 - a retry that the test framework does not report;
 - a source edited while another build was reading it;
+- a `bin` and `obj` copied from another checkout: MSBuild does not build a copied F# library again, so its old binaries may pass;
+- a path outside the checkout where nothing lies yet, such as an optional import: a file that comes there later is not noticed. In a command such a path needs a run;
 - a test that starts a program from the `bin` of a project it does not refer to: this command does not build that project;
 - a test that deletes a file in `bin` which its next run needs.
 

@@ -95,6 +95,7 @@ export function readResults({ cwd, places, made, mark, trx, since, printed, trac
     try {
       // Only an empty one goes: it came with our report.
       rmdirSync(place);
+      report.tidied = [...(report.tidied ?? []), realpathSync.native(dirname(place))];
     } catch {}
   }
   if (reports === 0) partial();

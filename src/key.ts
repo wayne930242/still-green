@@ -48,7 +48,7 @@ export interface Inputs {
   /** Whether a file is among them. */
   has: (file: string) => boolean;
   /** One of them that was written at that time or later, or null. */
-  touched: (since: number) => string | null;
+  touched: (since: number, tidied?: string[]) => string | null;
   /** Files, and folders of files, whose tests depend on more than these inputs, by the config. */
   noReuse: string[];
   /** For .NET only. */

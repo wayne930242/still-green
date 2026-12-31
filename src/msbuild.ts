@@ -6,7 +6,12 @@ import { within } from "./tree.ts";
 export const harmless =
   /^[-/]{1,2}(m|maxcpucount|nr|nodereuse|nologo|tl|terminallogger|clp|consoleloggerparameters)(:.*)?$/i;
 
-export const withoutComments = (xml: string) => xml.replace(/<!--.*?-->/gs, "");
+/** What an `.rsp` file may say besides: how much MSBuild prints. */
+export const quiet = /^[-/]{1,2}(v|verbosity|ds|detailedsummary)(:.*)?$/i;
+
+/** The lines keep their numbers. */
+export const withoutComments = (xml: string) =>
+  xml.replace(/<!--.*?-->/gs, (comment) => comment.replace(/[^\n]+/g, ""));
 
 const entities: Record<string, string> = { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
 
@@ -16,31 +21,39 @@ export const plain = (value: string) =>
     name ? (entities[name] ?? whole) : String.fromCodePoint(hex ? Number.parseInt(hex, 16) : Number(decimal)),
   );
 
+/** MSBuild's own way to write a character, and one kind of slash. */
+const slashed = (value: string) =>
+  value
+    .replace(/%([\da-f]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .replaceAll("\\", "/");
+
 interface Value {
   tag: string;
   /** The attribute, or the element again for its text. */
   name: string;
   value: string;
+  /** Where it stands in the file. */
+  at: number;
+  /** The folder a command begins in, when its element names one. */
+  from?: string | undefined;
 }
 
 function valuesOf(xml: string): Value[] {
   const values: Value[] = [];
   const element = /<([\w.:-]+)((?:\s+[\w.:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\/?>([^<]*)/g;
-  for (const [, tag = "", words = "", text = ""] of xml.matchAll(element)) {
-    for (const [, name = "", double, single] of words.matchAll(/([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g))
-      values.push({ tag, name, value: plain(double ?? single ?? "") });
-    if (text.trim() !== "") values.push({ tag, name: tag, value: plain(text) });
+  for (const { 0: whole, 1: tag = "", 2: words = "", 3: text = "", index } of xml.matchAll(element)) {
+    const own: Value[] = [];
+    for (const each of words.matchAll(/([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+      const [, name = "", double, single] = each;
+      own.push({ tag, name, value: slashed(plain(double ?? single ?? "")), at: index + 1 + tag.length + each.index });
+    }
+    const from = own.find(({ name }) => /^WorkingDirectory$/i.test(name))?.value;
+    values.push(...own.map((each) => ({ ...each, from })));
+    if (text.trim() !== "")
+      values.push({ tag, name: tag, value: slashed(plain(text)), at: index + whole.length - text.length });
   }
   return values;
 }
-
-/** These name a place in what is built or packed, or take files away. */
-const placing = /^(PackagePath|TargetPath|Link|LogicalName|Remove|Exclude)$/i;
-/** The folders whose place is known, at the start of a path. */
-const known = /^\$\((MSBuildThisFileDirectory|MSBuildProjectDirectory|ProjectDir)\)\/?/i;
-/** A `..` behind a value that MSBuild works out. */
-const unknownParent = /[$@%]\(.*(?<![\w.])\.\.(?![\w.])/s;
-const search = /\$\(\[MSBuild\]::Get(PathOfFile|DirectoryNameOfFile)Above\(((?:\s*'[^']*'\s*,?)*)\s*\)\s*\)/gi;
 
 interface Place {
   /** The folder of the file. */
@@ -50,9 +63,19 @@ interface Place {
   root: string;
 }
 
+/** Why a value rules out reuse. */
+class Stray extends Error {}
+
+/** These name a place in what is built or packed, or take files away. */
+const placing = /^(PackagePath|TargetPath|Link|LogicalName|Remove|Exclude)$/i;
+/** These name no file, whatever a function makes of them. */
+const stamping = /(Version(Prefix|Suffix)?|Copyright|Description|Title|Authors|Company|Product|SourceRevisionId)$/i;
+const commanding = /^(Command|PreBuildEvent|PostBuildEvent)$/i;
+
 /**
- * Why a file of MSBuild's may make a build depend on more than the checkout, or null. It works nothing out: what it
- * cannot follow is a reason too, since that costs a run and a guess could cost a false pass.
+ * Why a file of MSBuild's may make a build depend on more than the checkout, or null. It works out only the few
+ * functions it knows: what it cannot follow is a reason too, since that costs a run and a guess could cost a false
+ * pass.
  */
 export function strays(file: string, text: string, place: Place, env: NodeJS.ProcessEnv): string | null {
   const solution = /\.sln$/i.test(file);
@@ -62,62 +85,237 @@ export function strays(file: string, text: string, place: Place, env: NodeJS.Pro
   // is up to date does not see that it changed. Windows gives `OS` to everyone, always the same.
   const given = new Set(Object.keys(env).map((name) => name.toLowerCase()));
   given.delete("os");
-  for (const [, name = ""] of xml.matchAll(/\$\(\s*(\w+)\s*[).[]/g))
-    if (given.has(name.toLowerCase())) return `takes ${name} from the environment`;
-  if (/GetEnvironmentVariable|ExpandEnvironmentVariables|GetRegistryValue|\$\(Registry:/i.test(xml))
-    return "asks for a setting of the machine";
 
-  const values = solution
-    ? [...text.matchAll(/"([^"\n]*)"/g)].map(([, value = ""]) => ({ tag: "", name: "", value }))
+  const values: Value[] = solution
+    ? [...text.matchAll(/"([^"\n]*)"/g)].map(({ 1: value = "", index }) => ({
+        tag: "",
+        name: "",
+        value: slashed(value),
+        at: index,
+      }))
     : valuesOf(xml);
-  for (const { tag, name, value } of values) {
-    if (/^Build(ProjectReferences|Reference)$/i.test(name) && !/^\s*true\s*$/i.test(value))
-      return "leaves out the build of a project it refers to";
-    if (placing.test(name)) continue;
-    const slashed = value.replaceAll("\\", "/");
-    const rest = slashed.replace(search, (call, kind: string, words: string) => found(kind, words, place) ?? call);
-    if (/::Get\w+Above\b/i.test(rest)) return `looks for a file above it that is not in the checkout: ${value.trim()}`;
-    if (/^Import$/i.test(tag) && name === "Project" && !/\.(\w*proj|props|targets)$/i.test(rest.trim()))
-      return `takes in ${value.trim()}, which still-green does not read`;
-    const parts = /^Condition$/i.test(name)
-      ? [...rest.matchAll(/'([^']*)'/g)].map(([, part = ""]) => part)
-      : rest.split(/^Command$/i.test(name) ? /[\s;"'=]+/ : ";");
-    for (const part of parts) {
-      const why = strayed(part.trim(), place, /^HintPath$/i.test(name) || /^Reference$/i.test(tag));
-      if (why !== null) return why;
+  // A command may be put together from properties of the same file.
+  const parts = new Set(
+    values
+      .filter(({ name }) => commanding.test(name))
+      .flatMap(({ value }) => [...value.matchAll(/\$\(\s*([\w-]+)/g)].map(([, name = ""]) => name.toLowerCase())),
+  );
+  for (const each of values) {
+    // What the build only prints decides nothing.
+    if (/^(Message|Warning|Error)$/i.test(each.tag) && /^Text$/i.test(each.name)) continue;
+    try {
+      check(each, commanding.test(each.name) || parts.has(each.name.toLowerCase()), given, place);
+    } catch (error) {
+      if (!(error instanceof Stray)) throw error;
+      return `${error.message} (line ${xml.slice(0, each.at).split("\n").length})`;
     }
   }
   return null;
 }
 
-/** What stands for `Get…Above` when it finds its file in the checkout, else null. */
-function found(kind: string, words: string, { folder, homes, root }: Place): string | null {
-  const given = [...words.matchAll(/'([^']*)'/g)].map(([, word = ""]) => word);
-  const file = /^Path/i.test(kind);
-  const [name = "", start = "$(MSBuildThisFileDirectory)"] = file ? given : given.reverse();
+/** Throws a `Stray` for a value that may lead out of the checkout. */
+function check({ tag, name, value, from = "" }: Value, command: boolean, given: Set<string>, place: Place): void {
+  for (const [, property = ""] of value.matchAll(/\$\(\s*(\w+)\s*[).[]/g))
+    if (given.has(property.toLowerCase())) throw new Stray(`takes ${property} from the environment`);
+  if (/GetEnvironmentVariable|ExpandEnvironmentVariables|GetRegistryValue|\$\(Registry:/i.test(value))
+    throw new Stray("asks for a setting of the machine");
+  if (/^Build(ProjectReferences|Reference)$/i.test(name) && !/^\s*true\s*$/i.test(value))
+    throw new Stray("leaves out the build of a project it refers to");
+  if (placing.test(name)) return;
+  const text = read(value, place, stamping.test(name));
+  if (command) {
+    follow(text, read(from, place), place);
+    return;
+  }
+  if (/^Import$/i.test(tag) && name === "Project" && !/\.(\w*proj|props|targets)$/i.test(text.trim()))
+    throw new Stray(`takes in ${value.trim()}, which still-green does not read`);
+  const paths = /^Condition$/i.test(name)
+    ? [...text.matchAll(/'([^']*)'/g)].map(([, part = ""]) => part)
+    : text.split(/[;=]/);
+  const assembly = /^HintPath$/i.test(name) || /^Reference$/i.test(tag);
+  for (const path of paths) inside(path.trim(), place, assembly ? "assembly" : "path");
+}
+
+/** The folders whose place is known, at the start of a path. */
+const known = /^\$\((MSBuildThisFileDirectory|MSBuildProjectDirectory|ProjectDir)\)\/?/i;
+/** Properties that hold a place by their name. A part cut out of one may be a place above it. */
+const placed = /\$\([\w-]*(Dir|Directory|Folder|Path|Root)\)/i;
+const parent = /(?<![\w.])\.\.(?![\w.])/;
+/** A `..` beside a value that MSBuild works out. */
+const unknownParent = /[$@%]\(.*(?<![\w.])\.\.(?![\w.])|(^|\/)\.\.[$@%]\(/s;
+
+/**
+ * Throws when a path leads out of the checkout, or may do so. One that is not there counts in a command only when it
+ * goes up, since `/p` may be an option.
+ */
+function inside(path: string, { folder, homes, root }: Place, kind: "path" | "assembly" | "command" = "path"): void {
+  const way = path.replace(known, "./");
+  // Whoever built it, this command may not build it again.
+  if (/(^|\/)(bin|obj)\//i.test(way) && (kind === "assembly" || /(^|\/|\))\.\.\//.test(way)))
+    throw new Stray(`names ${path}, which another build made`);
+  if (unknownParent.test(way)) throw new Stray(`names ${path}, which may lie outside the checkout`);
+  const fixed = way.replace(/[^/]*([*?]|[$@%]\().*$/s, "");
+  const up = /(^|\/)\.\.(\/|$)/.test(fixed);
+  if (/^\/+$/.test(fixed) || !(up || isAbsolute(fixed))) return;
+  const own = /^\$\(MSBuildThisFileDirectory\)/i.test(path);
+  // A command runs in the folder of the project.
+  const bases = own ? [folder] : kind === "command" && homes.length > 0 ? homes : [folder, ...homes];
+  const sure = kind === "command" && up;
+  if (bases.map((base) => resolve(base, fixed)).some((to) => !within(root, to) && (sure || existsSync(to))))
+    throw new Stray(`names ${path}, outside the checkout`);
+}
+
+/** Paths put together as .NET does: one that begins at a known place or at the top begins anew. */
+const joined = (parts: string[]) =>
+  parts.reduce((way, part) => {
+    if (way === "" || known.test(part) || /^(\/|[a-z]:)/i.test(part)) return part;
+    return part === "" ? way : `${way.replace(/\/$/, "")}/${part}`;
+  }, "");
+
+/** Where the parenthesis ends that was opened before `at`. */
+function closing(text: string, at: number): number {
+  for (let [i, depth] = [at, 1]; i < text.length; i++) {
+    const sign = text[i] ?? "";
+    if (/["'`]/.test(sign)) {
+      i = text.indexOf(sign, i + 1);
+      if (i < 0) break;
+    } else if (sign === "(") depth++;
+    else if (sign === ")" && --depth === 0) return i;
+  }
+  throw new Stray(`holds ${text.trim()}, which still-green cannot read`);
+}
+
+/** Functions that join paths or tidy them up. */
+const joins =
+  /^\[(MSBuild\]::(NormalizeDirectory|NormalizePath|EnsureTrailingSlash)|System\.IO\.Path\]::(Combine|GetFullPath))$/i;
+/** Functions that give a text, a number, a time or an answer, and never a place that is not in their arguments. */
+const placeless = [
+  /^\[System\.(String|Char|Boolean|Byte|Decimal|Double|Single|U?Int(16|32|64)|Math|Convert|Version|Guid)\]::/i,
+  /^\[System\.(DateTime|DateTimeOffset|TimeSpan|StringComparison|StringComparer|OperatingSystem)\]::/i,
+  /^\[System\.(Globalization|Text\.RegularExpressions)\.\w+\]::/i,
+  /^\[System\.Runtime\.InteropServices\.(RuntimeInformation|OSPlatform|Architecture)\]::/i,
+  /^\[System\.Environment\]::(NewLine|OSVersion|Version|ProcessorCount|Is64Bit\w+|MachineName|UserName)$/i,
+  /^\[System\.IO\.Path\]::(GetFileName(WithoutExtension)?|(Get|Has|Change)Extension|IsPathRooted|PathSeparator)$/i,
+  /^\[System\.IO\.(File|Directory)\]::Exists$/i,
+  /^\[MSBuild\]::(Add|Subtract|Multiply|Divide|Modulo|Bitwise\w+|Escape|Unescape|ValueOrDefault)$/i,
+  /^\[MSBuild\]::(Version\w+|IsOS\w+|GetTarget(Framework|Platform)\w+|IsTargetFrameworkCompatible)$/i,
+  /^\[MSBuild\]::(StableStringHash|AreFeaturesEnabled)$/i,
+];
+/** What may be asked of a place without leaving it: no slash at its end, other slashes, or a number or an answer. */
+const keeping = [
+  /^\.(TrimEnd|Replace)\([\s"'`/,]*\)\s*/i,
+  /^\.((ToString|Trim)\(\)|Length)\s*/i,
+  /^\.(Contains|StartsWith|EndsWith|Equals|IndexOf)\(([^()$]|\$\([^()]*\))*\)\s*/i,
+];
+
+/** Whether the members asked of a place leave it where it is. */
+function keeps(members: string): boolean {
+  const first = keeping.map((each) => each.exec(members)?.[0]).find((each) => each !== undefined);
+  return members === "" || (first !== undefined && keeps(members.slice(first.length)));
+}
+
+/**
+ * Works out the `$(…)` of a value as far as places go: what is left is text and names of properties. A function it
+ * does not know throws, unless the value is a stamp, which names no file.
+ */
+function read(value: string, place: Place, stamp = false): string {
+  let text = "";
+  let at = 0;
+  for (let from = value.indexOf("$("); from >= 0; from = value.indexOf("$(", at)) {
+    const to = closing(value, from + 2);
+    text += value.slice(at, from) + call(value.slice(from + 2, to), place, stamp);
+    at = to + 1;
+  }
+  return text + value.slice(at);
+}
+
+/** What stands for the inside of one `$(…)`. */
+function call(inner: string, place: Place, stamp: boolean): string {
+  const [, property = "", members = ""] = /^\s*([\w-]+)\s*((?:[.[].*)?)$/s.exec(inner) ?? [];
+  if (property !== "") return after(`$(${property})`, members, place);
+  const [, type = "", member = "", rest = ""] = /^\s*\[([\w.]+)\]::\s*(\w+)\s*(.*)$/s.exec(inner) ?? [];
+  const name = `[${type}]::${member}`;
+  const end = rest.startsWith("(") ? closing(rest, 1) : -1;
+  const looks = /^\[System\.IO\.(File|Directory)\]::(Exists|ReadAll\w+)$/i.test(name);
+  const args = end < 0 ? [] : listed(read(rest.slice(1, end), place, stamp && !looks));
+  const tail = rest.slice(end + 1);
+
+  if (/^\[MSBuild\]::Get(PathOfFile|DirectoryNameOfFile)Above$/i.test(name))
+    return after(found(/PathOfFile/i.test(name), args, inner, place), tail, place, true);
+  if (/^\[System\.IO\.Path\]::(Alt)?DirectorySeparatorChar$/i.test(name)) return after("/", tail, place, true);
+  if (joins.test(name)) {
+    // The second word of `GetFullPath` is the folder that the first one begins in.
+    const way = joined(/GetFullPath$/i.test(name) ? args.reverse() : args);
+    const folder = way !== "" && /(NormalizeDirectory|EnsureTrailingSlash)$/i.test(name);
+    return after(folder ? `${way}/` : way, tail, place, true);
+  }
+
+  const stamps = stamp && type !== "" && (looks || !/^\[System\.(IO|Environment)\b/i.test(name));
+  const path = placed.test(args.join(" "));
+  const cuts = path && /\.Regex\]::(Replace|Split|Match)/i.test(name);
+  if (cuts || !(stamps || placeless.some((each) => each.test(name))))
+    throw new Stray(`uses $(${inner.trim()}), which still-green cannot follow`);
+  for (const arg of args) {
+    if (!looks && parent.test(arg)) throw new Stray(`uses $(${inner.trim()}), which may lie outside the checkout`);
+    inside(arg, place);
+  }
+  // A name without its folder is no place any more.
+  return after(path && !looks && !/::Get(FileName|Extension)/i.test(name) ? "$(ResultPath)" : "$(value)", tail, place);
+}
+
+/** The arguments of a call, without their quotes. */
+const listed = (words: string) =>
+  [...words.matchAll(/\s*(?:(["'`])(.*?)\1|([^,]*?))\s*(?:,|$)/gs)]
+    .filter(([whole]) => whole !== "")
+    .map(([, , quoted, bare = ""]) => quoted ?? bare);
+
+/** What a value is after the members that are asked of it, such as `.Replace('a', 'b')`. */
+function after(value: string, members: string, place: Place, path = placed.test(value)): string {
+  if (members.trim() === "") return value;
+  const words = read(members.trim(), place);
+  if (parent.test(words) || (path && !keeps(words)))
+    throw new Stray(`uses ${value} with ${members.trim()}, which still-green cannot follow`);
+  for (const [, , word = ""] of words.matchAll(/(["'`])(.*?)\1/gs)) inside(word, place);
+  return path ? value : "$(value)";
+}
+
+/** What stands for `Get…Above` when it finds its file in the checkout. */
+function found(file: boolean, args: string[], inner: string, { folder, homes, root }: Place): string {
+  const [name = "", start = "$(MSBuildThisFileDirectory)"] = file ? args : [args[1], args[0]];
   const way = start.replace(known, "./");
-  if (name === "" || /[$@%]\(/.test(name + way)) return null;
   const bases = /^\$\(MSBuildThisFileDirectory\)/i.test(start) ? [folder] : [folder, ...homes];
-  const inside = bases.every((base) => {
+  const lies = bases.every((base) => {
     for (let at = resolve(base, way); within(root, at); at = dirname(at)) {
       if (existsSync(join(at, name))) return true;
       if (dirname(at) === at) break;
     }
     return false;
   });
-  // Of a folder the way there stays unknown, and so does a `..` behind it.
-  return inside ? (file ? name : "$(found)") : null;
+  if (name === "" || /[$@%]\(/.test(name + way) || !lies)
+    throw new Stray(`looks for a file above it that is not in the checkout: $(${inner.trim()})`);
+  // The way there stays unknown, and so does a `..` behind it.
+  return file ? `$(FoundRoot)/${name}` : "$(FoundRoot)";
 }
 
-function strayed(path: string, { folder, homes, root }: Place, assembly: boolean): string | null {
-  const way = path.replace(known, "./");
-  // Whoever built it, this command may not build it again.
-  if (/(^|\/)(bin|obj)\//i.test(way) && (assembly || /(^|\/|\))\.\.\//.test(way)))
-    return `names ${path}, which another build made`;
-  if (unknownParent.test(way)) return `names ${path}, which may lie outside the checkout`;
-  const fixed = way.replace(/[^/]*([*?]|[$@%]\().*$/s, "");
-  if (fixed === "/" || !(/(^|\/)\.\.(\/|$)/.test(fixed) || isAbsolute(fixed))) return null;
-  const bases = /^\$\(MSBuildThisFileDirectory\)/i.test(path) ? [folder] : [folder, ...homes];
-  const outside = bases.map((base) => resolve(base, fixed)).some((to) => !within(root, to) && existsSync(to));
-  return outside ? `names ${path}, outside the checkout` : null;
+/** Throws when a word of a command leads out of the checkout, or may do so. `from` is the folder it begins in. */
+function follow(command: string, from: string, place: Place): void {
+  // After a `cd` in parentheses the old folder counts again, so each word has to stay inside from every one.
+  const folders = ["", from];
+  for (const line of command.split(/[\n;&|`]+/)) {
+    const [first = "", ...rest] = line
+      .split(/[\s"'=<>]+/)
+      .map((word) => word.replace(/^\(+/, "").replace(/^([^(]*?)\)+$/, "$1"))
+      .filter(Boolean);
+    // The system's own programs are left open like those on `PATH`.
+    const words = /^\/(usr\/)?bin\/[\w.+-]+$/.test(first) ? rest : [first, ...rest];
+    for (const word of words) {
+      if (word === "/dev/null") continue;
+      const path = word.replace(/^(?:-+\w*:?|\/\w+:|@)(?=\.\.(\/|$)|\/|~)/, "");
+      if (/^~|\$\{?[a-z_]|%[a-z_]\w+%/i.test(path))
+        throw new Stray(`names ${word} in a command, which only the shell can tell`);
+      for (const folder of folders) inside(joined([folder, path]), place, "command");
+    }
+    if (/^(cd|chdir|pushd)$/i.test(first))
+      folders.push(joined([folders.at(-1) ?? "", rest.find((word) => !/^(\/d|-[LP])$/i.test(word)) ?? "~"]));
+  }
 }

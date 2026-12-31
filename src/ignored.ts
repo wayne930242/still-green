@@ -20,8 +20,11 @@ export interface Ignored {
   /** The files among the declared inputs, and the `.env` files. */
   read: string[];
   has: (file: string) => boolean;
-  /** A file of git's, an input or a `.env` file that was written at that time or later, or null. */
-  touched: (since: number) => string | null;
+  /**
+   * A file of git's, an input or a `.env` file that was written at that time or later, or null. In the folders `tidied`
+   * still-green itself made something and took it out again.
+   */
+  touched: (since: number, tidied?: string[]) => string | null;
   /** Whether a file of git's or an input is that path of the project or lies in it. */
   holds: (path: string) => boolean;
   faults: string[];
@@ -96,7 +99,7 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
     const path = join(root, relative(named, file));
     return checkout.files.has(show(path)) || covers(inputs, path);
   };
-  const touched = (since: number) => {
+  const touched = (since: number, tidied: string[] = []) => {
     const known = [...checkout.files.keys(), ...checkout.inner].map((path) => join(checkout.root, path));
     // No program can set the time of a file's last change, unlike that of its last writing.
     const late = [...known, ...read].find((path) => {
@@ -125,6 +128,7 @@ export function readIgnored(checkout: Checkout, { root: named, config }: Project
       if (born !== undefined && born < since) folder = step;
       return (path: string) => path === folder || (literal !== entry && within(place, path));
     });
+    made.push((folder) => tidied.includes(folder));
     for (const path of builds) {
       // The project's folder is written when the run makes the first `bin` or `obj` in it.
       const born = lstatSync(path, { throwIfNoEntry: false })?.birthtimeMs;

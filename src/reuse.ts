@@ -262,7 +262,7 @@ function refusal(
     return `${passedOver} came with a time older than the build, which may have passed over it: touch it`;
   if (after.hash !== inputs.hash) return `${differences(inputs.parts, after.parts)} during the run`;
   // An edit that was put back leaves the hash as it was, and yet a test may have read it.
-  const touched = after.touched(at.getTime());
+  const touched = after.touched(at.getTime(), report.tidied);
   if (touched !== null) return `${touched} was written during the run`;
   return null;
 }
