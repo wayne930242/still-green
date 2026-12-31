@@ -79,14 +79,16 @@ if (told("scenario") === "stop") {
   setTimeout(() => {}, 20_000);
 } else {
   scenarios.forEach((word, i) => {
-    let began = start;
+    let [began, place] = [start, bin];
     if (i > 0 && told("late")) {
       // The next project is built after the tests of the one before.
-      const late = resolve("U", "bin", "Debug", "net8.0", "U.dll");
+      place = resolve("U", "bin");
+      const late = join(place, "Debug", "net8.0", "T.dll");
       mkdirSync(dirname(late), { recursive: true });
       mkdirSync(resolve("U", "obj"), { recursive: true });
       writeFileSync(late, String(process.pid));
-      writeFileSync(resolve("U", "obj", "U.csproj.FileListAbsolute.txt"), told("late") === "listed" ? late + "\\n" : "");
+      const listed = told("late") === "listed" ? late + "\\n" : "";
+      writeFileSync(resolve("U", "obj", "U.csproj.FileListAbsolute.txt"), listed);
       pause(5);
       began = new Date().toISOString();
     }
@@ -105,7 +107,8 @@ if (told("scenario") === "stop") {
     }
     say(2, "a word on stderr " + i);
     if (!logger || how === "lost") return;
-    let report = readFileSync(file(".trx"), "utf8").replaceAll("@BIN@", bin).replace(/ start="[^"]*"/, ' start="' + began + '"');
+    let report = readFileSync(file(".trx"), "utf8").replaceAll("@BIN@", place);
+    report = report.replace(/ start="[^"]*"/, ' start="' + began + '"');
     if (how === "cut") report = report.slice(0, -20);
     const path = join(results, prefix + "_net8.0_2026123119044" + i + ".trx");
     mkdirSync(results, { recursive: true });
@@ -360,7 +363,7 @@ test("dotnet test: a pass holds while its inputs and its build are the same", wi
     assert.equal(w.lookup("T"), 0, w.said());
     w.tell("late", "by a test");
     assert.equal(w.wrapped(["--fresh", "to see it", "dotnet", "test", "T"]).code, 0);
-    assert.match(w.last().why ?? "", /^the tests wrote U\/bin\/Debug\/net8\.0\/U\.dll/);
+    assert.match(w.last().why ?? "", /^the tests wrote U\/bin\/Debug\/net8\.0\/T\.dll/);
   });
   for (const path of ["T", "T/Tests.cs", "T/Database"])
     await t.test(`${path} in noReuse`, () => {
@@ -797,7 +800,8 @@ public class Net {
   [Fact] public void Pipes() { if (File.Exists("pipe.txt")) Pipe(); }
   // In a method of its own, since .NET loads what a method names before it begins.
   static void Pipe() {
-    using var pipe = new System.IO.Pipes.NamedPipeClientStream("still-green-none");
+    var name = OperatingSystem.IsWindows() ? "still-green-none" : "/tmp/still-green-none";
+    using var pipe = new System.IO.Pipes.NamedPipeClientStream(name);
     try { pipe.Connect(100); } catch (TimeoutException) { }
   }
 }
